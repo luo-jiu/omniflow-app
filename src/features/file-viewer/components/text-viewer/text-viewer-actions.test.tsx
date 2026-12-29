@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { MAX_CANCELLABLE_BINARY_READS } from '@/shared/binary-fetch';
 import { readTextDocument } from '@/service/request/read-text-resource';
+import * as activityApi from '@/features/personal-activity/services/activity.api';
+import * as activityControls from '@/features/personal-activity/controls';
+import * as reading from '../../hooks/useReadingActivity';
 
 const mocks = vi.hoisted(() => ({
   user: 7, sessionId: 1, backend: 'https://fixture.invalid', publish: vi.fn(), changed: vi.fn(),
@@ -117,6 +120,40 @@ it('keeps the same reading surface while Markdown and its draft are loading', as
 });
 
 describe('Text viewer save actions', () => {
+  it('starts a new reading session and pins marks to each confirmed overwrite in the same tab', async () => {
+    mocks.backend = 'https://text-activity.invalid';
+    let version = 'old';
+    const query = vi.spyOn(activityApi, 'queryActivity').mockImplementation(async () => ({
+      generation: 0, enabled: true, summaries: [{ workId: 1, version, clearVersion: 0 }],
+    }));
+    const observe = vi.spyOn(reading, 'useReadingActivity');
+    const mark = vi.spyOn(activityControls, 'saveActivityMark').mockResolvedValue(undefined);
+    try {
+      await mount();
+      const generation = () => observe.mock.lastCall![0].generation;
+      const generations = new Set([generation()]);
+      mocks.save.mockResolvedValue({ detail: { parentId: 20, libraryId: 3 }, savedNode: { id: 1 } });
+      mocks.getFileLink.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce('old');
+      for (version of ['updated', 'updated again']) {
+        act(() => renderer!.root.findByType(CodeMirror).props.onChange(version));
+        expect(observe.mock.lastCall![0].ready).toBe(false);
+        await act(async () => { await renderer!.root.findByProps({ 'aria-label': '保存' }).props.onClick(); });
+        expect(observe.mock.lastCall![0].ready).toBe(true);
+        generations.add(generation());
+        await act(async () => {
+          renderer!.root.findByProps({ 'aria-label': '添加标记' }).props.onClick({ stopPropagation() {} });
+        });
+        expect(mark.mock.lastCall?.[3]).toBe(version);
+      }
+      expect(generations.size).toBe(3);
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally {
+      query.mockRestore();
+      observe.mockRestore();
+      mark.mockRestore();
+    }
+  });
+
   it.each(['queued', 'fetching', 'decoding', 'replaced'])('cancels obsolete save validation (%s) but keeps it in the background', async phase => {
     await mount();
     const actual = await vi.importActual<typeof import('./text-viewer-save')>('./text-viewer-save');

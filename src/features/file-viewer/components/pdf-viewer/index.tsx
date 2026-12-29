@@ -1,3 +1,5 @@
+import { ActivityMarkButton } from '@/features/personal-activity';
+import { useReadingActivity, inReadingViewport } from '../../hooks/useReadingActivity';
 import { getNumberFormatter } from '@/shared/i18n';
 import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { decodeBase64 } from '@/service/request/text-resource-codec';
@@ -300,6 +302,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   const [stageRenderWidth, setStageRenderWidth] = useState(0);
   const { locale, t, translate } = useViewerTranslator();
   const [loadFailed, setLoadFailed] = useState(false);
+  const [paintRevision, setPaintRevision] = useState(0);
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [restoreTick, setRestoreTick] = useState(0);
   const [fileAction, setFileAction] = useState<PdfFileAction | null>(null);
@@ -386,7 +389,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     },
   }), [capturePdfSnapshot, restorePdfSnapshot]);
 
-  const { capture: captureSessionSnapshot, notifyRetentionChanged } = useViewerSession({
+  const { capture: captureSessionSnapshot, notifyRetentionChanged, waitForInitialRestore } = useViewerSession({
     accountScope,
     active,
     adapter: sessionAdapter,
@@ -619,6 +622,8 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
   const handlePageRendered = useCallback((pageNumber: number, renderedHeight: number) => {
     if (!Number.isFinite(renderedHeight) || renderedHeight <= 0) return;
+    // A page may be painted again after leaving the virtual window, even at the same height.
+    if (pageNumber === currentPageRef.current) setPaintRevision(prev => prev + 1);
     const previous = pageHeightByPageRef.current.get(pageNumber);
     if (previous !== undefined && Math.abs(previous - renderedHeight) <= 1) {
       return;
@@ -968,9 +973,33 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     }
   };
 
+  const anchor = { kind: 'pdf' as const, page: currentPage, totalPages: numPages };
+  const visiblePage = () => {
+    if (pendingJumpPageRef.current || pendingRestoreRef.current) return;
+    const canvas = pageShellRefs.current.get(currentPage)?.querySelector('canvas');
+    if (canvas?.style.visibility === 'visible' && inReadingViewport(canvas, stageRef.current)) return anchor;
+  };
+  const reading = useReadingActivity({
+    accountScope, libraryId, workId: nodeId, itemId: nodeId, active, waitForInitialRestore,
+    ready: stageReady && !!pdfDoc && !loadFailed && numPages > 0,
+    generation: reloadToken, pageKey: `${currentPage}:${paintRevision}:${restoreTick}`,
+    viewport: () => stageRef.current,
+    read: visiblePage,
+    locate: (id, position, fromMark) => {
+      if (id !== nodeId || position.kind !== 'pdf' || !position.page || position.page > numPages
+        || (position.totalPages && position.totalPages !== numPages)) return 'invalid';
+      if (fromMark || position.page !== currentPageRef.current) jumpToPage(position.page);
+      return 'located';
+    },
+  });
+  function navigate(page: number) {
+    reading.interact();
+    jumpToPage(page);
+  }
+
   return (
     <PdfViewerWrapper data-scroll-under-tabs="viewer">
-      <div className="viewer-stage" data-workspace-scroll ref={stageRef} aria-busy={!pdfDoc && !loadFailed}>
+      <div className="viewer-stage" data-workspace-scroll ref={stageRef} tabIndex={0} aria-busy={!pdfDoc && !loadFailed}>
         {loadFailed ? (
           <div className="state-error" role="alert">{t('viewer.pdf.loadFailed')}</div>
         ) : pdfDoc ? (
@@ -1009,12 +1038,12 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         <div className="footer-controls">
           <div className="footer-group" role="group" aria-label={t('viewer.pdf.navigation')}>
             <button type="button" className="footer-icon-button" aria-label={t('viewer.pdf.previous')} title={t('viewer.pdf.previous')}
-              disabled={!canGoPrevious} onClick={() => jumpToPage(currentPage - 1)}>
+              disabled={!canGoPrevious} onClick={() => navigate(currentPage - 1)}>
               <OutlineIcon name="chevron-left" inheritColor />
             </button>
-            <PdfPageJump page={currentPage} total={numPages} active={active} onJump={jumpToPage} />
+            <PdfPageJump page={currentPage} total={numPages} active={active} onJump={navigate} />
             <button type="button" className="footer-icon-button" aria-label={t('viewer.pdf.next')} title={t('viewer.pdf.next')}
-              disabled={currentPage >= numPages} onClick={() => jumpToPage(currentPage + 1)}>
+              disabled={currentPage >= numPages} onClick={() => navigate(currentPage + 1)}>
               <OutlineIcon name="chevron-right" inheritColor />
             </button>
           </div>
@@ -1032,6 +1061,9 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         </div>
 
         <div className="footer-actions">
+          {reading.target && !!pdfDoc && numPages > 0 && (
+            <ActivityMarkButton className="footer-icon-button" target={reading.target} anchor={visiblePage} />
+          )}
           {typeof desktopFileAction === 'function' ? (
             <>
               <Button

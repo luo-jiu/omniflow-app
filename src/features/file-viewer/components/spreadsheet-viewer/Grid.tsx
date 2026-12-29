@@ -1,11 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { ThemeInput } from '@/components/ui/theme-foundation';
 import { useTheme } from '@/hooks/useTheme';
 import { useI18n } from '@/shared/i18n/react';
 import type { SheetStyle } from './formats';
-import { cellKey, columnName, parseAddress, type Point, type Sheet, type BookInfo } from './model';
-import { cellBounds, headerHeight, rowHeaderWidth, sheetAxes, visibleCells, type RenderBand } from './grid-geometry';
+import { cellKey, columnName, type Point, type Sheet, type BookInfo } from './model';
+import { cellBounds, resolveVisibleCell, headerHeight, rowHeaderWidth, sheetAxes, visibleCells, type RenderBand } from './grid-geometry';
 
 export interface Position extends Point { top: number; left: number }
 
@@ -14,6 +14,8 @@ interface Props {
   book: BookInfo;
   index: number;
   initial?: Position;
+  requested?: Point;
+  onSelect: (point: Point) => void;
   onPosition: (position: Position) => void;
 }
 
@@ -32,7 +34,7 @@ function cellColors({ background, color }: SheetStyle, dark: boolean) {
   return { color: `color-mix(in srgb, ${color} ${dark ? 35 : 58}%, var(--app-text))` };
 }
 
-export function Grid({ sheet, book, index, initial, onPosition }: Props) {
+export function Grid({ sheet, book, index, initial, requested, onSelect, onPosition }: Props) {
   const { t } = useI18n();
   const { resolvedTheme } = useTheme();
   const colors = useMemo(() => book.styles.map(style => cellColors(style, resolvedTheme === 'dark')), [book, resolvedTheme]);
@@ -89,7 +91,7 @@ export function Grid({ sheet, book, index, initial, onPosition }: Props) {
   const address = columnName(focus.col) + (focus.row + 1);
   const content = current?.formula ?? current?.value ?? '';
 
-  function select(point: Point) {
+  const select = useCallback((point: Point, manual = true) => {
     const bounds = cellBounds(sheet, point);
     const node = viewport.current!;
     const left = x.offsets[bounds.col], right = x.offsets[bounds.right + 1];
@@ -97,9 +99,17 @@ export function Grid({ sheet, book, index, initial, onPosition }: Props) {
     const width = node.clientWidth - rowHeaderWidth, height = node.clientHeight - headerHeight;
     if (left < node.scrollLeft || right > node.scrollLeft + width) node.scrollLeft = Math.min(left, Math.max(node.scrollLeft, right - width));
     if (top < node.scrollTop || bottom > node.scrollTop + height) node.scrollTop = Math.min(top, Math.max(node.scrollTop, bottom - height));
-    node.focus({ preventScroll: true });
-    setSelected({ row: bounds.row, col: bounds.col });
-  }
+    const location = { row: bounds.row, col: bounds.col };
+    if (manual) {
+      node.focus({ preventScroll: true });
+      onSelect(location);
+    }
+    setSelected(location);
+  }, [onSelect, sheet, x, y]);
+
+  useLayoutEffect(() => {
+    if (requested) select(requested, false);
+  }, [requested, select]);
 
   function keyboard(event: KeyboardEvent) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -120,9 +130,8 @@ export function Grid({ sheet, book, index, initial, onPosition }: Props) {
       <form onSubmit={event => {
         event.preventDefault();
         const input = event.currentTarget.elements.namedItem('address') as HTMLInputElement;
-        const point = parseAddress(input.value);
-        if (!point || point.col >= x.count || point.row >= y.count
-          || x.next(point.col) !== point.col || y.next(point.row) !== point.row) {
+        const point = resolveVisibleCell(sheet, input.value);
+        if (!point) {
           input.setCustomValidity(t('viewer.sheet.invalidAddress'));
           input.reportValidity();
           return;

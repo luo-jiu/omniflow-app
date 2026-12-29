@@ -1,3 +1,4 @@
+import { annotateReadingBlocks } from './text-activity';
 import { memo, type ComponentProps, type MouseEvent } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -21,5 +22,5 @@ const components: Components = {
 
 // Tab focus, progress updates and memory probes do not change the document tree.
 export default memo(function MarkdownDocument({ children }: { children: string }) {
-  return <Markdown remarkPlugins={[remarkGfm]} components={components}>{children}</Markdown>;
+  return <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[annotateReadingBlocks]} components={components}>{children}</Markdown>;
 });

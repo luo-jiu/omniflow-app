@@ -1,3 +1,5 @@
+import { useReadingActivity, inReadingViewport } from '../../hooks/useReadingActivity';
+import { ImageMarkButton } from '../ImageMarkButton';
 import { isLocalFileUrl } from '@/shared/local-file-preview';
 import type { MessageKey } from '@/shared/i18n';
 import { localizeApiError } from '@/service/request/localize-api-error';
@@ -216,7 +218,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     getPinReasons: () => activeRef.current ? ['active'] : cropping.current ? ['busy'] : [],
   }), [captureImageSnapshot, restoreImageSnapshot]);
 
-  const { notifyRetentionChanged } = useViewerSession({
+  const { notifyRetentionChanged, waitForInitialRestore } = useViewerSession({
     accountScope,
     active,
     adapter: sessionAdapter,
@@ -527,6 +529,14 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [active, inputFocused, inputWindow, cancelCropMode, cropMode, fallback]);
 
   useViewerZoomShortcuts(active && !cropMode, applyViewerZoomShortcut, true);
+  const loaded = !!imageUrl && unreadableImageUrl !== imageUrl && naturalSize.width > 0 && !cropMode;
+  const reading = useReadingActivity({
+    accountScope, libraryId, workId: nodeId ?? null, itemId: nodeId ?? null, active, ready: loaded, waitForInitialRestore,
+    generation: reloadToken, pageKey: resourceKey,
+    viewport: () => containerRef.current,
+    read: () => inReadingViewport(imageRef.current, containerRef.current) ? { kind: 'image' } : undefined,
+    locate: (id, anchor) => id === nodeId && anchor.kind === 'image' ? 'located' : 'invalid',
+  });
   const showReset = !!imageUrl && unreadableImageUrl !== imageUrl && !cropMode && isImageViewTransformed(zoom, offset, rotateSteps);
   // Size the layout box to the stage so the compositor never needs an original-size layer to fit the image.
   const fittedWidth = naturalSize.height > 0
@@ -589,6 +599,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         ) : null}
       </div>
 
+      {loaded && reading.target && <ImageMarkButton target={reading.target} anchor={{ kind: 'image' }} />}
       {showReset && <ViewerResetButton onClick={resetView} />}
 
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" />

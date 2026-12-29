@@ -1,3 +1,9 @@
+import { ActivityMarkButton, formatActivity, useActivitySummaries } from '@/features/personal-activity';
+import { loadMediaResume, validMediaPosition } from '../../services/media-resume';
+import { restoreGalleryVideo, type GalleryVideoSelection } from './gallery-video-resume';
+import { ArchiveActivity } from '@/features/archive-viewer/components/ArchiveActivity';
+import { useReadingActivity, inReadingViewport } from '../../hooks/useReadingActivity';
+import { ImageMarkButton } from '../ImageMarkButton';
 import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { useViewerLayoutWindow, useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
@@ -118,7 +124,6 @@ const VIDEO_EXTENSIONS = new Set([
   'mkv',
   'mov',
   'avi',
-  'ts',
   'flv',
   'hlv',
   'f4v',
@@ -136,7 +141,7 @@ const VIDEO_EXTENSIONS = new Set([
 const KEEP_ALIVE_IMAGE_LIMIT = 12;
 const GRID_BASE_CARD_WIDTH = 160;
 const GRID_MIN_CARD_SCALE = 0.88;
-const GRID_GAP = 14;
+const GRID_GAP = 12;
 const GRID_HORIZONTAL_PADDING = 48;
 const GALLERY_LINK_EXPIRY_MINUTES = 240;
 const IMAGE_ZOOM_MIN = 0.2;
@@ -173,10 +178,12 @@ function resolveMediaKind(item: GalleryChildNode): GalleryMediaItem['kind'] | nu
   if (!isFileNode(item) || isHiddenNodeName(item.name, item.ext)) {
     return null;
   }
-  const mimeType = String(item.mimeType || '').trim().toLowerCase();
+  const mimeType = String(item.mimeType || '').split(';')[0].trim().toLowerCase();
+  const ext = normalizeExt(item.ext);
+  // A .ts source file must not shift gallery positions. Transport streams carry a video MIME.
+  if (ext === 'ts') return mimeType.startsWith('video/') ? 'video' : null;
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/') || mimeType === 'application/vnd.apple.mpegurl') return 'video';
-  const ext = normalizeExt(item.ext);
   if (IMAGE_EXTENSIONS.has(ext)) return 'image';
   if (VIDEO_EXTENSIONS.has(ext)) return 'video';
   return null;
@@ -242,7 +249,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
-  const { t, translate } = useLiveI18n();
+  const { locale, t, translate } = useLiveI18n();
   const { registerGalleryGridReturn } = useLibraryWorkspaceControls();
   const title = useMemo(() => normalizeGalleryTitle(fileName), [fileName]);
   const galleryScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
@@ -461,7 +468,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     },
   }), [captureGallerySnapshot, libraryId, restoreGallerySnapshot, tabId]);
 
-  const { markInteracted, notifyRetentionChanged } = useViewerSession({
+  const { markInteracted, notifyRetentionChanged, waitForInitialRestore } = useViewerSession({
     accountScope,
     active,
     adapter: sessionAdapter,
@@ -940,7 +947,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, [frameWindow]);
 
   const galleryCoverId = activeVideoKey ? items.find(item => item.kind === 'image')?.id : undefined;
-  const playGalleryVideo = useRef<number | null>(null);
+  const manualVideo = useRef<GalleryVideoSelection>();
+  const videoActivity = useMemo(() => activeItem?.kind === 'video' && libraryId && folderNodeId && activeIndex !== null
+    ? { libraryId, workId: folderNodeId, itemId: activeItem.id, kind: 'video' as const, index: activeIndex + 1 }
+    : undefined, [activeIndex, activeItem, folderNodeId, libraryId]);
 
   useEffect(() => {
     if (!activeVideoKey || !activeItem || !activeUrl || !libraryId) {
@@ -965,12 +975,13 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       nodeId: activeItem.id,
       fileName: activeItem.title,
       forceInline: true,
+      activity: videoActivity,
     });
 
-    if (playGalleryVideo.current === activeItem.id) {
-      playGalleryVideo.current = null;
-      void video.play().catch(() => undefined);
-    }
+    const selection = manualVideo.current;
+    const cancelResume = selection?.id === activeItem.id
+      ? restoreGalleryVideo(video, selection, manualVideo)
+      : undefined;
 
     const sync = () => {
       setVideoState({
@@ -988,6 +999,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     sync();
 
     return () => {
+      cancelResume?.();
       video.removeEventListener('play', sync);
       video.removeEventListener('pause', sync);
       video.removeEventListener('timeupdate', sync);
@@ -1004,7 +1016,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       }
       floatingVideoService.handoffToFloating(activeVideoKey, mountToken);
     };
-  }, [activeItem, activeUrl, activeVideoKey, libraryId, tabId]);
+  }, [activeItem, activeUrl, activeVideoKey, libraryId, tabId, videoActivity]);
 
   useVideoAmbience(videoRef, active && activeUrl ? activeVideoKey : null);
 
@@ -1016,7 +1028,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     }
   }, [activeItem, tabId]);
 
-  const openDetail = useCallback((index: number) => {
+  const selectDetail = useCallback((index: number) => {
     const nextItem = itemsRef.current[index];
     if (!nextItem) return;
     if (gridScrollRef.current) {
@@ -1029,16 +1041,56 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     setActiveIndex(index);
   }, [releaseCurrentVideoIfNeeded]);
 
+  const imageAnchor = { kind: 'image' as const, page: (activeIndex ?? 0) + 1, totalPages: items.length };
+  const imageLoaded = !!activeDisplayUrl && imageNaturalSize.width > 0 && activeItem?.kind === 'image';
+  const { target, interact } = useReadingActivity({
+    accountScope, libraryId, workId: folderNodeId, itemId: activeItem?.id ?? null,
+    active: active && !cropMode && !cropApplying, ready: !loading && !error && items.length > 0,
+    totalItems: items.length, waitForInitialRestore, manualOnly: true,
+    generation: reloadToken, pageKey: `${activeItem?.id}:${imageLoaded}`,
+    viewport: () => imageStageRef.current,
+    read: () => imageLoaded && inReadingViewport(detailImageRef.current, imageStageRef.current)
+      ? imageAnchor : undefined,
+    locate: (id, anchor) => {
+      const index = items.findIndex(item => item.id === id && item.kind === anchor.kind);
+      if (index < 0) return 'invalid';
+      manualVideo.current = undefined;
+      if (activeIndex !== index) {
+        selectDetail(index);
+        return 'pending';
+      }
+      if (anchor.kind === 'video') {
+        const video = videoRef.current;
+        if (!video || !video.readyState) return 'pending';
+        if (!validMediaPosition(anchor, video.duration)) return 'invalid';
+        video.pause();
+        video.currentTime = anchor.seconds;
+      }
+      return 'located';
+    },
+  });
+  const openDetail = useCallback((index: number, play = false) => {
+    const item = itemsRef.current[index];
+    if (!item || item.id === activeItem?.id) return;
+    interact();
+    markInteracted();
+    manualVideo.current = item.kind === 'video' && libraryId && folderNodeId ? {
+      id: item.id, play,
+      position: loadMediaResume({ libraryId, workId: folderNodeId, itemId: item.id, kind: 'video' }, 'item'),
+    } : undefined;
+    selectDetail(index);
+  }, [activeItem, folderNodeId, interact, libraryId, markInteracted, selectDetail]);
+
   useEffect(() => {
     if (!activeVideoKey || !activeItem || activeIndex === null) return;
     const playItem = (index: number) => {
       floatingVideoService.continueFloatingForTrack(activeVideoKey, `gallery-video:${tabId}:${items[index].id}`);
-      playGalleryVideo.current = items[index].id;
-      openDetail(index);
+      openDetail(index, true);
     };
     const previous = items.slice(0, activeIndex).map(item => item.kind).lastIndexOf('video');
     const next = items.findIndex((item, index) => index > activeIndex && item.kind === 'video');
     const presentation = {
+      activity: videoActivity,
       fileName: activeItem.title, album: title, coverNodeId: galleryCoverId,
       previousTrack: previous >= 0 ? () => playItem(previous) : undefined,
       nextTrack: next >= 0 ? () => playItem(next) : undefined,
@@ -1056,12 +1108,14 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       video?.removeEventListener('play', claim);
       floatingVideoService.detachTrackActions(activeVideoKey);
     };
-  }, [activeIndex, activeItem, activeUrl, activeVideoKey, items, libraryId, openDetail, tabId, title, galleryCoverId]);
+  }, [activeIndex, activeItem, activeUrl, activeVideoKey, items, libraryId, openDetail, tabId, title, galleryCoverId, videoActivity]);
 
   const closeDetail = useCallback(() => {
+    manualVideo.current = undefined;
+    interact();
     releaseCurrentVideoIfNeeded();
     setActiveIndex(null);
-  }, [releaseCurrentVideoIfNeeded]);
+  }, [interact, releaseCurrentVideoIfNeeded]);
 
   useLayoutEffect(() => {
     if (!active || !activeItem || loading || error) return;
@@ -1115,6 +1169,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, [cropApplying]);
 
   const toggleVideoPlay = useCallback(() => {
+    manualVideo.current = undefined;
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -1158,6 +1213,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, [active, inputWindow, inputFocused, activeIndex, activeItem?.kind, cancelCropMode, closeDetail, cropMode, fallback, moveDetail, toggleVideoPlay]);
 
   const handleSeek = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    manualVideo.current = undefined;
     const video = videoRef.current;
     if (!video) return;
     const next = Number(event.target.value);
@@ -1349,6 +1405,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   ), [gridWindow.endIndex, gridWindow.startIndex, items]);
 
   const shouldLoadThumbnails = active && !loading && activeIndex === null && loadedGalleryScopeRef.current === galleryScopeKey;
+  const gridActivity = useActivitySummaries(
+    libraryId, shouldLoadThumbnails ? gridWindowItems.map(item => item.id) : [], folderNodeId ?? undefined,
+  );
   const thumbnailTargetIds = useMemo(() => {
     if (!shouldLoadThumbnails) return [];
     const { startIndex, firstVisibleIndex, afterVisibleIndex, endIndex } = gridWindow;
@@ -1443,6 +1502,12 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
               {gridCardIndices.map((index) => {
                 const item = items[index];
                 const thumbnail = thumbnails.get(item.id);
+                const summary = gridActivity.get(item.id);
+                // In the album grid the card itself identifies the item. A mixed
+                // gallery index is neither an episode number nor a page in a single image.
+                const activity = formatActivity(summary?.anchor ? {
+                  ...summary, anchor: { ...summary.anchor, index: undefined, page: undefined },
+                } : summary, item.kind, t, locale);
                 const usesOriginal = thumbnail?.status === 'fallback';
                 const url = thumbnail?.status === 'ready' ? thumbnail.url
                   : usesOriginal ? getImageDisplayUrl(item) : '';
@@ -1458,7 +1523,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     className="gallery-card"
                     data-file-label-node-id={item.id}
                     hidden={index < gridWindow.startIndex || index >= gridWindow.endIndex}
-                    aria-label={retryLabel}
+                    aria-label={retryLabel ?? item.title}
+                    aria-description={activity.primary || undefined}
                     aria-busy={thumbnail?.status === 'loading' || attempt?.status === 'requesting' || undefined}
                     onClick={() => {
                       if (thumbnail?.status === 'failed') retryThumbnail(item.id);
@@ -1495,6 +1561,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                       ) : isHeicMediaItem(item) ? (
                         <span className="video-thumb-mark">HEIC</span>
                       ) : null}
+                    </span>
+                    <span className="card-meta">
+                      <span className="card-title">{item.title}</span>
+                      <ArchiveActivity activity={activity} kind={item.kind} />
                     </span>
                     <CardFileLabelDots tags={badgesByNode.get(item.id)} />
                   </button>
@@ -1614,6 +1684,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           onChange={handleSeek}
         />
         <span className="video-time">{formatTime(videoState.duration)}</span>
+        {target && videoState.duration > 0 && <ActivityMarkButton className="gallery-tool-button" target={target}
+          anchor={() => ({ kind: 'video', index: videoActivity?.index, seconds: videoRef.current?.currentTime ?? videoState.currentTime })} />}
         <Tooltip content={t('viewer.gallery.mediaDetails')} position="top">
           <button
             type="button"
@@ -1690,6 +1762,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             <OutlineIcon name="back" inheritColor />
           </button>
         )}
+        {target && imageLoaded && !cropMode && <ImageMarkButton target={target} anchor={imageAnchor} />}
         {activeItem.kind === 'image' && showImageReset && (
           <ViewerResetButton onClick={resetImageView} />
         )}

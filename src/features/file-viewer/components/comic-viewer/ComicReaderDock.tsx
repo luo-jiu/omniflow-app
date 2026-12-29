@@ -10,7 +10,8 @@ import ComicScrollProgress from './ComicScrollProgress';
 
 type Panel = 'reading' | 'pages';
 
-export default function ComicReaderDock({ active, title, page, total, progress, animateProgress = false, layoutMode, columns, onProgressChange, onBackToTop, onResetView, onLayoutChange, onColumnsChange }: {
+export default function ComicReaderDock({ bookmark, active, title, page, total, progress, animateProgress = false, layoutMode, columns, onProgressChange, onBackToTop, onResetView, onLayoutChange, onColumnsChange }: {
+  bookmark?: React.ReactNode;
   active: boolean;
   title: string;
   page: number;
@@ -84,6 +85,7 @@ export default function ComicReaderDock({ active, title, page, total, progress, 
           <span aria-hidden="true">{total}</span>
         </FloatingViewerDockButton>
       </div>
+      {bookmark}
       <FloatingViewerDockButton title={backToTopLabel} aria-label={backToTopLabel} onClick={() => { setOpen(null); onBackToTop(); }}>
         <OutlineIcon name="back-to-top" />
       </FloatingViewerDockButton>

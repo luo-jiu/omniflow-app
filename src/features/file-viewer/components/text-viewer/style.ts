@@ -347,6 +347,12 @@ export const TextViewerWrapper = styled.div`
   @container (max-width: 660px) {
     [data-csv-modes] ~ .footer-controls { display: none; }
   }
+  @container (max-width: 535px) {
+    .footer-controls .status-item:not(.cursor-position, .indent-toggle) { display: none; }
+  }
+  @container (max-width: 380px) {
+    .footer-controls .cursor-position, .footer-title-group .title-badge { display: none; }
+  }
   @container (max-width: 420px) {
     [data-csv-modes] ~ .footer-title-group .title-badge { display: none; }
   }

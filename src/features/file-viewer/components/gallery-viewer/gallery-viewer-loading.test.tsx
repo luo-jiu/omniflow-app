@@ -193,13 +193,13 @@ it('pinches the thumbnail grid independently of the detail image and restores th
   expect(viewer.root.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   expect(wheel(false).defaultPrevented).toBe(false);
   const originalWidth = cardWidth();
-  const originalScroll = 2 * (originalWidth + 14);
+  const originalScroll = 2 * (originalWidth + 12);
   await scrollTo(originalScroll);
   expect(wheel(true).defaultPrevented).toBe(true);
   act(advanceFrame);
   expect(cardWidth()).toBeGreaterThan(originalWidth);
   // Two columns become one. The fifth image stays at the top.
-  expect(grid.scrollTop).toBe(4 * (cardWidth() + 14));
+  expect(grid.scrollTop).toBe(4 * (cardWidth() + 12));
   await act(async () => viewer.root.findByProps({ title: '图片 5.png' }).props.onClick());
   expect(viewer.root.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   expect(wheel(true).defaultPrevented).toBe(false);

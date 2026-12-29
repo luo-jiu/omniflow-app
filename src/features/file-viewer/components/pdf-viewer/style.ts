@@ -108,11 +108,13 @@ export const PdfViewerWrapper = styled.div`
     color: var(--semi-color-danger);
   }
 
+  container-type: inline-size;
+
   .viewer-footer {
     height: 46px;
     flex-shrink: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(60px, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(92px, 1fr);
     align-items: center;
     gap: 10px;
     padding: 0 12px;
@@ -166,6 +168,21 @@ export const PdfViewerWrapper = styled.div`
   .footer-actions {
     gap: 4px;
     justify-self: end;
+  }
+
+  @container (max-width: 520px) {
+    .viewer-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 4px;
+      padding-inline: 6px;
+      overflow-x: auto;
+    }
+    .footer-title-group { display: none; }
+    .footer-controls, .footer-actions { gap: 2px; }
+  }
+  @container (max-width: 365px) {
+    .footer-controls .zoom-text { display: none; }
   }
 
   && .footer-icon-button {

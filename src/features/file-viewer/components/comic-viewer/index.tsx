@@ -1,3 +1,5 @@
+import { ActivityMarkButton } from '@/features/personal-activity';
+import { useReadingActivity, inReadingViewport } from '../../hooks/useReadingActivity';
 import { keyboardTargetElement } from '@/features/file-viewer/utils/media-keyboard-target';
 import { getImageWheelInput, getPinchZoom, isImageViewTransformed } from '@/utils/image-wheel';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
@@ -6,9 +8,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Modal, Slider } from '@douyinfe/semi-ui';
 import {
   batchGetFileLinks,
-  fetchNodeDetailById,
   getChildrenByNodeId,
-  updateNodeConfig,
 } from '@/features/file-explorer/services/file.api';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useI18n } from '@/shared/i18n/react';
@@ -39,7 +39,6 @@ import {
   type ComicViewerSessionSnapshot,
 } from './comic-viewer-session';
 import {
-  acknowledgeLatestPendingValue,
   useViewerSession,
   type ViewerSessionAdapter,
 } from '@/features/file-viewer/session';
@@ -86,14 +85,9 @@ const FLIP_DECODE_WINDOW_BEHIND = 2;
 const FLIP_DECODE_WINDOW_AHEAD = 8;
 const DEFAULT_SCROLL_PAGE_GAP_PX = 0;
 const MAX_SCROLL_PAGE_GAP_PX = 100;
-const REMOTE_PROGRESS_SYNC_INTERVAL_MS = 1000;
 const BACK_TO_TOP_DIRECT_PAGE_THRESHOLD = 300;
 const BACK_TO_TOP_ANIMATION_MIN_MS = 180;
 const BACK_TO_TOP_ANIMATION_MAX_MS = 420;
-const VIEW_META_VIEWER_STATE_KEY = '__omniflowViewerStateV1';
-const VIEW_META_VIEWER_STATE_LEGACY_KEY = '__omniflow_viewer_state_v1';
-const VIEW_META_COMIC_READER_KEY = 'comicReader';
-const VIEW_META_COMIC_READER_LEGACY_KEY = 'comic_reader';
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif']);
 
 function normalizeExt(ext?: string): string {
@@ -157,139 +151,18 @@ interface AnchorSnapshot {
   currentPageNumber: number;
 }
 
-interface ComicRemoteReadingProgress {
-  anchorPageId: number | null;
-  anchorOffsetRatio: number;
-  scrollTop: number;
-  scrollRatio: number;
-  currentPageNumber: number;
-  hasCurrentPageNumber?: boolean;
-  updatedAt: string;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseViewMetaObject(raw: string | null | undefined): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return isPlainObject(parsed) ? parsed : {};
-  } catch {
-    return {};
+// The last page may never reach the top of a tall viewport. An intermediate
+// rendering batch or an unpainted placeholder is not the end of the book.
+function finalRowIndex(view: HTMLElement, pages: ComicPageItem[], count: number,
+  columns: ScrollColumnMode, refs: Map<number, HTMLElement>) {
+  const last = pages.at(-1);
+  const max = view.scrollHeight - view.clientHeight;
+  if (!last || count < pages.length || last.status !== 'ready' || max <= 0
+    || view.scrollTop <= 0 || view.scrollTop < max - 1) return;
+  const image = refs.get(last.id)?.querySelector('img');
+  if (image?.complete && image.naturalWidth && inReadingViewport(image, view)) {
+    return Math.floor((pages.length - 1) / columns) * columns;
   }
-}
-
-function parsePositiveNumber(value: unknown): number | null {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return null;
-  }
-  return parsed;
-}
-
-function parseRatio(value: unknown): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return 0;
-  return clamp(parsed, 0, 1);
-}
-
-function parseComicRemoteReadingProgress(viewMetaRaw: string | null | undefined): ComicRemoteReadingProgress | null {
-  const meta = parseViewMetaObject(viewMetaRaw);
-  const viewerState = meta[VIEW_META_VIEWER_STATE_KEY] ?? meta[VIEW_META_VIEWER_STATE_LEGACY_KEY];
-  if (!isPlainObject(viewerState)) {
-    return null;
-  }
-  const comicReaderState = viewerState[VIEW_META_COMIC_READER_KEY] ?? viewerState[VIEW_META_COMIC_READER_LEGACY_KEY];
-  if (!isPlainObject(comicReaderState)) {
-    return null;
-  }
-  const currentPageNumber = parsePositiveNumber(comicReaderState.currentPageNumber);
-  const anchorPageId = parsePositiveNumber(comicReaderState.anchorPageId);
-  const scrollTop = Number(comicReaderState.scrollTop ?? 0);
-  const currentScrollTop = Number.isFinite(scrollTop) && scrollTop > 0 ? scrollTop : 0;
-  const currentScrollRatio = parseRatio(comicReaderState.scrollRatio);
-  if (!currentPageNumber && !anchorPageId && currentScrollTop <= 0 && currentScrollRatio <= 0) {
-    return null;
-  }
-  return {
-    anchorPageId,
-    anchorOffsetRatio: parseRatio(comicReaderState.anchorOffsetRatio),
-    scrollTop: currentScrollTop,
-    scrollRatio: currentScrollRatio,
-    currentPageNumber: currentPageNumber ?? 1,
-    hasCurrentPageNumber: Boolean(currentPageNumber),
-    updatedAt: String(comicReaderState.updatedAt || ''),
-  };
-}
-
-function buildNextViewMetaWithComicProgress(
-  baseMeta: Record<string, unknown>,
-  progress: ComicRemoteReadingProgress,
-): Record<string, unknown> {
-  const nextMeta: Record<string, unknown> = { ...baseMeta };
-  const viewerStateCandidate = nextMeta[VIEW_META_VIEWER_STATE_KEY] ?? nextMeta[VIEW_META_VIEWER_STATE_LEGACY_KEY];
-  const currentViewerState = isPlainObject(viewerStateCandidate)
-    ? { ...(viewerStateCandidate as Record<string, unknown>) }
-    : {};
-  delete currentViewerState[VIEW_META_COMIC_READER_LEGACY_KEY];
-  delete nextMeta[VIEW_META_VIEWER_STATE_LEGACY_KEY];
-  nextMeta[VIEW_META_VIEWER_STATE_KEY] = {
-    ...currentViewerState,
-    [VIEW_META_COMIC_READER_KEY]: {
-      anchorPageId: progress.anchorPageId,
-      anchorOffsetRatio: progress.anchorOffsetRatio,
-      scrollTop: progress.scrollTop,
-      scrollRatio: progress.scrollRatio,
-      currentPageNumber: progress.currentPageNumber,
-      updatedAt: progress.updatedAt,
-    },
-  };
-  return nextMeta;
-}
-
-function resolveRemoteRestoreTarget(
-  pages: ComicPageItem[],
-  remoteProgress: ComicRemoteReadingProgress,
-): {
-  anchorPageId: number | null;
-  anchorOffsetRatio: number;
-  scrollTop: number;
-  scrollRatio: number;
-  pageNumber: number;
-  updatedAt: string;
-} | null {
-  if (pages.length === 0) {
-    return null;
-  }
-
-  const targetByAnchor = remoteProgress.anchorPageId
-    ? pages.findIndex(page => page.id === remoteProgress.anchorPageId)
-    : -1;
-  const targetByPage = remoteProgress.hasCurrentPageNumber
-    ? clamp(Math.floor(remoteProgress.currentPageNumber || 1), 1, pages.length) - 1
-    : -1;
-  const targetIndex = targetByAnchor >= 0 ? targetByAnchor : targetByPage;
-  const targetPage = targetIndex >= 0 ? pages[targetIndex] : null;
-  if (!targetPage) {
-    return {
-      anchorPageId: null,
-      anchorOffsetRatio: 0,
-      scrollTop: Math.max(remoteProgress.scrollTop, 0),
-      scrollRatio: clamp(remoteProgress.scrollRatio, 0, 1),
-      pageNumber: 1,
-      updatedAt: remoteProgress.updatedAt,
-    };
-  }
-  return {
-    anchorPageId: targetPage.id,
-    anchorOffsetRatio: clamp(remoteProgress.anchorOffsetRatio, 0, 1),
-    scrollTop: Math.max(remoteProgress.scrollTop, 0),
-    scrollRatio: clamp(remoteProgress.scrollRatio, 0, 1),
-    pageNumber: targetIndex + 1,
-    updatedAt: remoteProgress.updatedAt,
-  };
 }
 
 function isPointerOverFittedPage(image: HTMLImageElement, clientX: number, clientY: number, quarterTurns: number): boolean {
@@ -374,6 +247,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const flipWarmImageCacheRef = useRef<Map<number, HTMLImageElement>>(new Map());
   const sessionRef = useRef(0);
   const pendingRestoreRef = useRef<{
+    onSettled?: (pageId: number | null) => void;
     desiredScrollTop: number;
     desiredScrollRatio: number;
     anchorPageId: number | null;
@@ -389,11 +263,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const backTopAnimationRafRef = useRef<number>(0);
   const pendingZoomAnchorRef = useRef<ComicZoomAnchor | null>(null);
   const lastFocusedPageIdRef = useRef<number | null>(null);
-  const viewMetaBaseRef = useRef<Record<string, unknown>>({});
-  const remoteProgressSyncTimerRef = useRef<number>(0);
-  const remoteProgressSyncInFlightRef = useRef(false);
-  const pendingRemoteProgressRef = useRef<ComicRemoteReadingProgress | null>(null);
-  const lastSyncedRemoteProgressSignatureRef = useRef<string>('');
   const pagesRef = useRef(pages);
   const visibleCountRef = useRef(visibleCount);
   const currentPageNumberRef = useRef(currentPageNumber);
@@ -500,6 +369,9 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           pageNumber = index + 1;
         }
         if (anchorPageId == null) anchorPageId = rendered[0]?.id ?? null;
+        // Preserve the physical top anchor and its offset for local restoration.
+        const tail = finalRowIndex(scrollElement, currentPages, rendered.length, scrollColumnModeRef.current, pageRefs.current);
+        if (tail !== undefined) pageNumber = tail + 1;
       }
     }
     return {
@@ -577,77 +449,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     notifyRetentionChanged();
   }, [hotCostUnits, notifyRetentionChanged]);
 
-  const flushRemoteReadingProgress = useCallback(async (force = false) => {
-    if (!folderNodeId || !Number.isFinite(folderNodeId)) {
-      pendingRemoteProgressRef.current = null;
-      return;
-    }
-    if (!active && !force) {
-      return;
-    }
-    if (remoteProgressSyncInFlightRef.current) {
-      return;
-    }
-    const pending = pendingRemoteProgressRef.current;
-    if (!pending) {
-      return;
-    }
-    const currentSession = sessionRef.current;
-
-    const signature = [
-      pending.anchorPageId ?? 0,
-      pending.currentPageNumber,
-      pending.anchorOffsetRatio.toFixed(4),
-    ].join('|');
-    if (signature === lastSyncedRemoteProgressSignatureRef.current) {
-      acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
-      return;
-    }
-
-    let shouldFlushLatest = false;
-    remoteProgressSyncInFlightRef.current = true;
-    try {
-      const nextMeta = buildNextViewMetaWithComicProgress(viewMetaBaseRef.current, pending);
-      await updateNodeConfig({
-        id: folderNodeId,
-        viewMeta: JSON.stringify(nextMeta),
-      });
-      if (currentSession !== sessionRef.current) return;
-      viewMetaBaseRef.current = nextMeta;
-      lastSyncedRemoteProgressSignatureRef.current = signature;
-      shouldFlushLatest = acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
-    } catch (error) {
-      runtimeLogger.warn('同步漫画阅读进度失败:', error);
-    } finally {
-      if (currentSession === sessionRef.current) {
-        remoteProgressSyncInFlightRef.current = false;
-        if (shouldFlushLatest && pendingRemoteProgressRef.current && (active || force)) {
-          if (remoteProgressSyncTimerRef.current) {
-            window.clearTimeout(remoteProgressSyncTimerRef.current);
-          }
-          remoteProgressSyncTimerRef.current = window.setTimeout(() => {
-            remoteProgressSyncTimerRef.current = 0;
-            void flushRemoteReadingProgress();
-          }, REMOTE_PROGRESS_SYNC_INTERVAL_MS);
-        }
-      }
-    }
-  }, [active, folderNodeId]);
-
-  const queueRemoteReadingProgressSync = useCallback((progress: ComicRemoteReadingProgress) => {
-    pendingRemoteProgressRef.current = progress;
-    if (!active) {
-      return;
-    }
-    if (remoteProgressSyncTimerRef.current || remoteProgressSyncInFlightRef.current) {
-      return;
-    }
-    remoteProgressSyncTimerRef.current = window.setTimeout(() => {
-      remoteProgressSyncTimerRef.current = 0;
-      void flushRemoteReadingProgress();
-    }, REMOTE_PROGRESS_SYNC_INTERVAL_MS);
-  }, [active, flushRemoteReadingProgress]);
-
   const renderedPages = useMemo(() => pages.slice(0, visibleCount), [pages, visibleCount]);
   const isFlipMode = layoutMode === 'flip';
   const scrollZoomBounds = useMemo(
@@ -695,12 +496,10 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       };
     }
 
-    let active = measured.find(item => viewportTop >= item.top && viewportTop < item.bottom);
-    if (!active) {
-      active = viewportTop < measured[0].top
-        ? measured[0]
-        : measured[measured.length - 1];
-    }
+    // Gaps select the next visible page. In a spread the first page in reading order wins.
+    const tail = finalRowIndex(scrollEl, pages, renderedPages.length, scrollColumnMode, pageRefs.current);
+    const active = (tail === undefined ? undefined : measured.find(item => item.index === tail))
+      ?? measured.find(item => item.bottom > viewportTop) ?? measured[measured.length - 1];
 
     const offsetRatio = clamp((viewportTop - active.top) / active.height, 0, 1);
     return {
@@ -708,7 +507,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       anchorOffsetRatio: offsetRatio,
       currentPageNumber: active.index + 1,
     };
-  }, [renderedPages]);
+  }, [pages, renderedPages, scrollColumnMode]);
 
   useEffect(() => {
     const currentSession = sessionRef.current + 1;
@@ -716,14 +515,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     pendingRestoreRef.current = null;
     pendingZoomAnchorRef.current = null;
     hasLoadedListRef.current = false;
-    viewMetaBaseRef.current = {};
-    pendingRemoteProgressRef.current = null;
-    lastSyncedRemoteProgressSignatureRef.current = '';
-    remoteProgressSyncInFlightRef.current = false;
-    if (remoteProgressSyncTimerRef.current) {
-      window.clearTimeout(remoteProgressSyncTimerRef.current);
-      remoteProgressSyncTimerRef.current = 0;
-    }
     const synchronousSnapshot = restoredSessionResourceNodeIdRef.current === folderNodeId
       ? restoredSessionSnapshotRef.current
       : null;
@@ -759,26 +550,16 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
     const loadComicList = async () => {
       try {
-        const [children, detail] = await Promise.all([
-          getChildrenByNodeId(folderNodeId, libraryId) as Promise<ComicChildNode[]>,
-          fetchNodeDetailById(folderNodeId).catch((error) => {
-            runtimeLogger.warn('加载漫画节点详情失败:', error);
-            return null;
-          }),
-        ]);
+        const children = await getChildrenByNodeId(folderNodeId, libraryId) as ComicChildNode[];
         if (!mounted || sessionRef.current !== currentSession) {
           return;
         }
-        const initialRestoreSource = await waitForInitialRestore();
+        await waitForInitialRestore();
         if (!mounted || sessionRef.current !== currentSession) {
           return;
         }
         const sessionSnapshot = restoredSessionResourceNodeIdRef.current === folderNodeId
           ? restoredSessionSnapshotRef.current
-          : null;
-        viewMetaBaseRef.current = parseViewMetaObject(detail?.viewMeta);
-        const remoteProgress = initialRestoreSource === 'none' && !sessionSnapshot
-          ? parseComicRemoteReadingProgress(detail?.viewMeta)
           : null;
         const imagePages = children
           .filter(isImageNode)
@@ -794,9 +575,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         const initialVisibleCount = imagePages.length === 0
           ? 0
           : Math.min(INITIAL_VISIBLE_COUNT, imagePages.length);
-        const remoteRestoreTarget = remoteProgress
-          ? resolveRemoteRestoreTarget(imagePages, remoteProgress)
-          : null;
         const sessionAnchorIndex = sessionSnapshot?.anchorPageId
           ? imagePages.findIndex(page => page.id === sessionSnapshot.anchorPageId)
           : -1;
@@ -811,7 +589,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           : 0;
         const targetPageNumber = sessionSnapshot
           ? sessionPageNumber
-          : remoteRestoreTarget?.pageNumber ?? (imagePages.length > 0 ? 1 : 0);
+          : (imagePages.length > 0 ? 1 : 0);
         const restoredVisibleCount = imagePages.length > 0
           ? clamp(Math.max(initialVisibleCount, targetPageNumber), 1, imagePages.length)
           : 0;
@@ -828,18 +606,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
             anchorOffsetRatio: sessionSnapshot.anchorOffsetRatio,
           }
           : null;
-        const scrollRestoreTarget = sessionRestoreTarget ?? (remoteRestoreTarget
-          ? {
-            desiredScrollTop: remoteRestoreTarget.scrollTop,
-            desiredScrollRatio: remoteRestoreTarget.scrollRatio,
-            anchorPageId: remoteRestoreTarget.anchorPageId,
-            anchorOffsetRatio: remoteRestoreTarget.anchorOffsetRatio,
-            attempts: 0,
-            lastMaxScrollable: 0,
-          }
-          : null);
-        pendingRestoreRef.current = scrollRestoreTarget
-          ? { ...scrollRestoreTarget, attempts: 0, lastMaxScrollable: 0, stableTicks: 0 }
+        pendingRestoreRef.current = sessionRestoreTarget
+          ? { ...sessionRestoreTarget, attempts: 0, lastMaxScrollable: 0, stableTicks: 0 }
           : null;
         if (pendingRestoreRef.current) {
           setRestoreTick(prev => prev + 1);
@@ -904,9 +672,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     }
   }, [flipPageIndex, isFlipMode, pages.length, visibleCount]);
 
-  const persistCurrentScroll = useCallback((options?: { forceRemoteNow?: boolean }) => {
+  const persistCurrentScroll = useCallback(() => {
     if (!hasLoadedListRef.current) return;
-    const updatedAt = new Date().toISOString();
     if (isFlipMode) {
       if (pages.length === 0) return;
       const safeIndex = normalizeFlipIndexForPageMode(clamp(flipPageIndex, 0, pages.length - 1));
@@ -917,23 +684,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       setCurrentPageNumber(pageNumber);
       currentPageNumberRef.current = pageNumber;
       flushSessionSnapshot();
-      if (active) {
-        queueRemoteReadingProgressSync({
-          anchorPageId: currentPage.id,
-          anchorOffsetRatio: 0,
-          scrollTop: 0,
-          scrollRatio: 0,
-          currentPageNumber: pageNumber,
-          updatedAt,
-        });
-        if (options?.forceRemoteNow) {
-          if (remoteProgressSyncTimerRef.current) {
-            window.clearTimeout(remoteProgressSyncTimerRef.current);
-            remoteProgressSyncTimerRef.current = 0;
-          }
-          void flushRemoteReadingProgress(true);
-        }
-      }
       return;
     }
 
@@ -950,33 +700,14 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setCurrentPageNumber(anchorSnapshot.currentPageNumber);
     currentPageNumberRef.current = anchorSnapshot.currentPageNumber;
     flushSessionSnapshot();
-    if (active) {
-      queueRemoteReadingProgressSync({
-        anchorPageId: anchorSnapshot.anchorPageId,
-        anchorOffsetRatio: anchorSnapshot.anchorOffsetRatio,
-        scrollTop,
-        scrollRatio,
-        currentPageNumber: anchorSnapshot.currentPageNumber,
-        updatedAt,
-      });
-      if (options?.forceRemoteNow) {
-        if (remoteProgressSyncTimerRef.current) {
-          window.clearTimeout(remoteProgressSyncTimerRef.current);
-          remoteProgressSyncTimerRef.current = 0;
-        }
-        void flushRemoteReadingProgress(true);
-      }
-    }
+    return anchorSnapshot.anchorPageId;
   }, [
-    active,
     captureAnchorSnapshot,
     flipPageIndex,
-    flushRemoteReadingProgress,
     flushSessionSnapshot,
     isFlipMode,
     normalizeFlipIndexForPageMode,
     pages,
-    queueRemoteReadingProgressSync,
   ]);
 
   useEffect(() => {
@@ -1005,28 +736,64 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         backTopAnimationRafRef.current = 0;
       }
       persistCurrentScroll();
-      if (remoteProgressSyncTimerRef.current) {
-        window.clearTimeout(remoteProgressSyncTimerRef.current);
-        remoteProgressSyncTimerRef.current = 0;
-      }
-      void flushRemoteReadingProgress(true);
     };
-  }, [flushRemoteReadingProgress, persistCurrentScroll]);
+  }, [persistCurrentScroll]);
+
+  const [paintRevision, setPaintRevision] = useState(0);
+  const page = pages[currentPageNumber - 1];
+  const anchor = { kind: 'comic' as const, page: currentPageNumber, totalPages: pages.length };
+  const visiblePage = () => {
+    if (!page || page.status !== 'ready' || (!isFlipMode && pendingRestoreRef.current)) return;
+    const stage = isFlipMode ? flipStageRef.current : scrollRef.current;
+    const image = isFlipMode
+      ? stage?.querySelector<HTMLImageElement>(`img[data-comic-page-node-id="${page.id}"]`)
+      : pageRefs.current.get(page.id)?.querySelector('img');
+    if (image?.complete && image.naturalWidth && inReadingViewport(image, stage)) return anchor;
+  };
+  const { target: readerTarget, navigateComic, resolveComicScroll } = useReadingActivity({
+    accountScope, libraryId, workId: folderNodeId, itemId: page?.id ?? null, totalItems: pages.length,
+    generation: reloadToken, active: active && !viewerSettingsVisible, waitForInitialRestore,
+    keepDwellOnSamePage: !isFlipMode,
+    ready: !listLoading && !listError && !!page, pageKey: `${layoutMode}:${paintRevision}:${restoreTick}`,
+    viewport: () => isFlipMode ? flipStageRef.current : scrollRef.current,
+    read: visiblePage,
+    locate: (itemId, position, fromMark) => {
+      const index = pages.findIndex(item => item.id === itemId);
+      if (position.kind !== 'comic' || index < 0) return 'invalid';
+      if (!fromMark && itemId === page?.id) return 'located';
+      setVisibleCount(count => Math.max(count, index + 1));
+      const primary = normalizeFlipIndexForPageMode(index);
+      setCurrentPageNumber(primary + 1);
+      if (isFlipMode) {
+        setFlipPageIndex(primary);
+        setFlipOffset({ x: 0, y: 0 });
+      } else {
+        pendingRestoreRef.current = {
+          anchorPageId: itemId, anchorOffsetRatio: 0, desiredScrollTop: 0, desiredScrollRatio: 0,
+          attempts: 0, lastMaxScrollable: 0, stableTicks: 0,
+        };
+        setRestoreTick(previous => previous + 1);
+      }
+      return 'located';
+    },
+  });
 
   const handleScroll = useCallback(() => {
-    if (isFlipMode) return;
-    if (scrollPersistRafRef.current) return;
+    if (isFlipMode || scrollPersistRafRef.current) return;
     scrollPersistRafRef.current = window.requestAnimationFrame(() => {
       scrollPersistRafRef.current = 0;
-      persistCurrentScroll();
+      const pageId = persistCurrentScroll();
+      if (pageId && !pendingRestoreRef.current) resolveComicScroll(pageId);
     });
-  }, [isFlipMode, persistCurrentScroll]);
+  }, [isFlipMode, persistCurrentScroll, resolveComicScroll]);
 
   const handleBackToTop = useCallback(() => {
+    const resolve = navigateComic();
     markComicSessionInteracted();
     pendingRestoreRef.current = null;
     pendingZoomAnchorRef.current = null;
     if (isFlipMode) {
+      resolve(pagesRef.current[0]?.id ?? null);
       setFlipPageIndex(0);
       setFlipOffset({ x: 0, y: 0 });
       return;
@@ -1043,13 +810,13 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     }
     if (pages.length > BACK_TO_TOP_DIRECT_PAGE_THRESHOLD) {
       scrollEl.scrollTop = 0;
-      persistCurrentScroll({ forceRemoteNow: true });
+      resolve(persistCurrentScroll() ?? null);
       return;
     }
 
     const startTop = Math.max(scrollEl.scrollTop, 0);
     if (startTop <= 1) {
-      persistCurrentScroll({ forceRemoteNow: true });
+      resolve(persistCurrentScroll() ?? null);
       return;
     }
     const duration = clamp(
@@ -1069,14 +836,15 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       }
       backTopAnimationRafRef.current = 0;
       scrollEl.scrollTop = 0;
-      persistCurrentScroll({ forceRemoteNow: true });
+      resolve(persistCurrentScroll() ?? null);
     };
 
     backTopAnimationRafRef.current = window.requestAnimationFrame(step);
-  }, [isFlipMode, markComicSessionInteracted, pages.length, persistCurrentScroll]);
+  }, [navigateComic, isFlipMode, markComicSessionInteracted, pages.length, persistCurrentScroll]);
 
   const handleProgressJump = useCallback((progress: number) => {
     if (!active || !Number.isFinite(progress) || pages.length === 0) return;
+    const resolve = navigateComic();
     markComicSessionInteracted();
     if (backTopAnimationRafRef.current) {
       window.cancelAnimationFrame(backTopAnimationRafRef.current);
@@ -1099,12 +867,14 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setCurrentPageNumber(targetIndex + 1);
     if (isFlipMode) {
       pendingRestoreRef.current = null;
+      resolve(pages[targetIndex].id);
       setFlipPageIndex(targetIndex);
       setFlipOffset({ x: 0, y: 0 });
     } else {
       setDockScrollProgress(ratio);
       // Reuse the existing anchor restore path, including late image layout.
       pendingRestoreRef.current = {
+        onSettled: resolve,
         desiredScrollTop: 0,
         desiredScrollRatio: ratio,
         // The rail represents the physical scroll viewport, so let the
@@ -1118,7 +888,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       };
       setRestoreTick(previous => previous + 1);
     }
-  }, [active, isFlipMode, markComicSessionInteracted, pages, scrollColumnMode]);
+  }, [active, navigateComic, isFlipMode, markComicSessionInteracted, pages, scrollColumnMode]);
 
   useEffect(() => {
     if (active) return;
@@ -1126,13 +896,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     window.cancelAnimationFrame(backTopAnimationRafRef.current);
     backTopAnimationRafRef.current = 0;
   }, [active]);
-
-  useEffect(() => {
-    if (active) {
-      return;
-    }
-    void flushRemoteReadingProgress(true);
-  }, [active, flushRemoteReadingProgress]);
 
   useEffect(() => {
     if (!active) return;
@@ -1281,6 +1044,10 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       const anchorSnapshot = captureAnchorSnapshot(scrollEl);
       setCurrentPageNumber(anchorSnapshot.currentPageNumber);
       pendingRestoreRef.current = null;
+      pending.onSettled?.(anchorSnapshot.anchorPageId);
+      // The final restore tick still observed a pending jump. A cached page
+      // may have no further load or scroll event to start its reading dwell.
+      setRestoreTick(previous => previous + 1);
       flushSessionSnapshot();
       return;
     }
@@ -1343,25 +1110,18 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     });
   }, [download, fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, t]);
 
-  const goToPrevFlipPage = useCallback(() => {
-    if (pages.length === 0) return;
-    const step = scrollColumnMode === 2 ? 2 : 1;
-    setFlipPageIndex(prev => {
-      const normalized = normalizeFlipIndexForPageMode(prev);
-      return clamp(normalized - step, 0, pages.length - 1);
-    });
+  const turnFlipPage = useCallback((direction: -1 | 1) => {
+    const current = normalizeFlipIndexForPageMode(flipPageIndexRef.current);
+    const next = current + direction * scrollColumnMode;
+    const destination = pagesRef.current[next];
+    if (!destination) return;
+    navigateComic(destination.id);
+    flipPageIndexRef.current = next;
+    setFlipPageIndex(next);
     setFlipOffset({ x: 0, y: 0 });
-  }, [normalizeFlipIndexForPageMode, pages.length, scrollColumnMode]);
-
-  const goToNextFlipPage = useCallback(() => {
-    if (pages.length === 0) return;
-    const step = scrollColumnMode === 2 ? 2 : 1;
-    setFlipPageIndex(prev => {
-      const normalized = normalizeFlipIndexForPageMode(prev);
-      return clamp(normalized + step, 0, pages.length - 1);
-    });
-    setFlipOffset({ x: 0, y: 0 });
-  }, [normalizeFlipIndexForPageMode, pages.length, scrollColumnMode]);
+  }, [navigateComic, normalizeFlipIndexForPageMode, scrollColumnMode]);
+  const goToPrevFlipPage = useCallback(() => turnFlipPage(-1), [turnFlipPage]);
+  const goToNextFlipPage = useCallback(() => turnFlipPage(1), [turnFlipPage]);
 
   useEffect(() => {
     if (!active || listLoading || viewerSettingsVisible) return;
@@ -1382,7 +1142,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         }
         return;
       }
-      if (!isFlipMode) return; // Native scrolling handles both axes, including inertia.
+      if (!isFlipMode) return;
       const zoom = flipZoomScaleRef.current;
       if (zoom > 1.0001 || flipRotateStepsRef.current % 2 !== 0) {
         event.preventDefault();
@@ -1795,6 +1555,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                 {page?.status === 'ready' && page.url ? (
                   <ComicFlipImage
                     key={page.id}
+                    onPaint={() => { if (page.id === readerTarget?.itemId) setPaintRevision(prev => prev + 1); }}
                     nodeId={page.id}
                     src={page.url}
                     name={page.name}
@@ -1815,7 +1576,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           </div>
         </div>
       ) : (
-        <div className="pages-scroll" data-workspace-scroll ref={setScrollViewport} onScroll={handleScroll} onContextMenu={handleViewerContextMenu}>
+        <div className="pages-scroll" data-workspace-scroll ref={setScrollViewport} onScroll={handleScroll}
+          onContextMenu={handleViewerContextMenu}>
           <div
             className={`pages-grid column-${scrollColumnMode}`}
             style={{
@@ -1850,8 +1612,11 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                     decoding="sync"
                     draggable={false}
                     onLoad={() => {
+                      if (page.id === readerTarget?.itemId) setPaintRevision(prev => prev + 1);
                       if (pendingRestoreRef.current) {
                         setRestoreTick(prev => prev + 1);
+                      } else if (page.id === pages.at(-1)?.id) {
+                        persistCurrentScroll();
                       }
                     }}
                   />
@@ -1933,6 +1698,9 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         key={`${libraryId}:${folderNodeId}:${reloadToken}`}
         active={active && !viewerSettingsVisible}
         title={displayTitle}
+        bookmark={readerTarget && page?.status === 'ready' && (
+          <ActivityMarkButton target={readerTarget} anchor={visiblePage} />
+        )}
         page={currentPageNumber}
         total={pages.length}
         progress={isFlipMode ? Math.floor(flipPrimaryIndex / scrollColumnMode) / Math.max(Math.ceil(pages.length / scrollColumnMode) - 1, 1) : dockScrollProgress}

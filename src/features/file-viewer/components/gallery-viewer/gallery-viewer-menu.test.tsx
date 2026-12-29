@@ -49,10 +49,15 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
   getChildrenByNodeId: async (folderNodeId: number) => [
     { id: 41, name: '封面', ext: 'heic', type: 'file' },
     ...(folderNodeId === 50 ? [{ id: 51, name: '短片', ext: 'mp4', type: 'file' }] : []),
+    ...(folderNodeId === 60 ? [
+      { id: 61, name: '代码', ext: 'ts', type: 'file' },
+      { id: 62, name: '定义', ext: '.ts', type: 'file', mimeType: 'text/typescript' },
+      { id: 63, name: '直播', ext: 'TS', type: 'file', mimeType: 'video/mp2t; codecs=h264' },
+    ] : []),
   ],
   getFileLink: mocks.getFileLink,
 }));
-vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ notifyRetentionChanged: vi.fn() }) }));
+vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ notifyRetentionChanged: vi.fn(), markInteracted: vi.fn() }) }));
 vi.mock('@/features/file-viewer/services/gallery-thumbnail.api', () => ({ fetchGalleryThumbnail: async () => null }));
 vi.mock('@/features/tag-management/services/tag.api', () => ({ readNodeFileLabelBadges: vi.fn() }));
 vi.mock('@/features/file-viewer/services/floating-video.service', () => ({
@@ -132,6 +137,12 @@ function openThumbnailMenu() {
   act(() => thumbnail.props.onContextMenu({}));
 }
 
+it('keeps transport streams and excludes TypeScript from the album position order', async () => {
+  await act(async () => viewer.update(gallery(true, 'zh-CN', 60)));
+  const cards = viewer.root.findAllByProps({ className: 'gallery-card' });
+  expect(cards.map(card => card.props['data-file-label-node-id'])).toEqual([41, 63]);
+});
+
 it('downloads the original HEIC node instead of its displayed PNG preview', async () => {
   expect(viewer.root.findByType('img').props.src).toBe(previewUrl);
   const originalUrl = 'https://fixtures.invalid/original.heic';
@@ -202,7 +213,7 @@ it('opens file labels for the same source node from the grid and image detail', 
 
 it('keeps the original thumbnail labels and menu checks in sync through a pending edit and a catalog refresh', async () => {
   const store = createFileLabelBadgeStore(3);
-  const red = { id: 72, name: '红色', color: '#ff6566', presetKey: 'red', enabled: 1, sortOrder: 0 } as const;
+  const red = { id: 72, name: '红色', color: '#ff6566', presetKey: 'red', usage: 'file_label' as const, enabled: 1, sortOrder: 0 } as const;
   const read = vi.mocked(readNodeFileLabelBadges);
   read.mockResolvedValueOnce([]).mockResolvedValueOnce([{ nodeId: 41, tags: [red] }]).mockResolvedValueOnce([]);
   let finishWrite!: () => void;

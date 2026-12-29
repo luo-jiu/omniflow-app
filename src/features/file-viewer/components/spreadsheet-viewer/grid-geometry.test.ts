@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { sheetAxes, visibleCells } from './grid-geometry';
+import { resolveVisibleCell, sheetAxes, visibleCells } from './grid-geometry';
 import type { Sheet } from './model';
 
 function largeSheet(): Sheet {
@@ -65,4 +65,10 @@ it('keeps the origin of a merged cell that starts outside both rendered bands', 
   expect(rows.indices[0]).toBeGreaterThan(merge.row);
   expect(cols.indices[0]).toBeGreaterThan(merge.col);
   expect(visibleCells(sheet, rows.indices, cols.indices)).toEqual([merge]);
+});
+
+it('rejects removed cells and hidden rows or columns when revisiting a workbook', () => {
+  const sheet = { rows: 120, cols: 20, widths: new Map([[1, 0]]), heights: new Map([[11, 0]]) } as Sheet;
+  expect(resolveVisibleCell(sheet, 'C17')).toEqual({ row: 16, col: 2 });
+  for (const cell of ['C12', 'B17', 'U10', 'C121', 'A0']) expect(resolveVisibleCell(sheet, cell)).toBeUndefined();
 });

@@ -1,3 +1,8 @@
+import { ActivityMarkButton } from '@/features/personal-activity';
+import { activityScope } from '@/features/personal-activity/services/activity.api';
+import { changedActivity } from '@/features/personal-activity/services/activity-store';
+import { useReadingActivity } from '../../hooks/useReadingActivity';
+import { editorAnchor, markdownAnchor, revealEditorLine, revealMarkdownLine, textViewportInset } from './text-activity';
 import { editorLanguageExtension, updateEditorLanguage } from '@/components/code/editor-language';
 import { getNumberFormatter } from '@/shared/i18n';
 import { localizeApiError } from '@/service/request/localize-api-error';
@@ -171,6 +176,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [savedGeneration, setSavedGeneration] = useState(0);
+  const readingGeneration = `${reloadToken}:${savedGeneration}`;
   const [lineEnding, setLineEnding] = useState<'CRLF' | 'CR' | 'LF'>('LF');
   const [saveAsDraftName, setSaveAsDraftName] = useState('');
   const [saveAs, setSaveAs] = useState<ReturnType<typeof createTextSaveAs> | null>(null);
@@ -530,6 +537,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const {
     capture: captureSessionSnapshot,
     notifyRetentionChanged,
+    waitForInitialRestore,
   } = useViewerSession({
     accountScope,
     active,
@@ -770,11 +778,15 @@ const TextViewer: React.FC<TextViewerProps> = ({
         },
       });
       const savedNodeId = savedNode.id;
+      // A confirmed overwrite changes the source even if refreshing its signed link fails.
+      const scope = owner() && activityScope(detail.libraryId);
+      if (scope) changedActivity(scope, savedNodeId);
       if (!isCurrent()) {
         if (owner()) refreshDirectoryInTree(detail.parentId);
         return;
       }
       const identity = saveIdentity;
+      setSavedGeneration(previous => previous + 1);
       savedLinkPendingRef.current = true;
       baseContentRevisionRef.current = savedRevision;
       baseEditorContentRef.current = savedEditorContent;
@@ -1082,7 +1094,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const extensions = useMemo(() => {
     const nextExtensions: Extension[] = [saveKeymap, fontTheme, wrapExtension, indentExtension, initialEditorLanguage];
     // CodeMirror reveals selections itself. Exclude the portion above the editor's visible top.
-    nextExtensions.push(EditorView.scrollMargins.of(view => ({ top: Math.max(0, -view.scrollDOM.offsetTop) })));
+    nextExtensions.push(EditorView.scrollMargins.of(view => ({ top: textViewportInset(view.scrollDOM) })));
     if (textLanguage.extension) nextExtensions.push(textLanguage.extension);
     return nextExtensions;
   }, [fontTheme, indentExtension, initialEditorLanguage, saveKeymap, textLanguage, wrapExtension]);
@@ -1106,6 +1118,37 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDraftPersistedState(false);
     scheduleDraftFlush();
   }, [leaseName, local, scheduleDraftFlush, setDirtyState, setDraftPersistedState]);
+
+  const preview = isMarkdown && !markdownSourceMode;
+  // A local draft has no corresponding server version. Its text must stay on this device.
+  const canRecord = canUseEditorContent && !local && !isDirty && !isSaving && !draftRecovery && !!content;
+  const readAnchor = (manual = false) => {
+    if (preview) return markdownViewport.current ? markdownAnchor(markdownViewport.current, manual) : undefined;
+    const view = editorViewRef.current;
+    return view?.dom.isConnected ? editorAnchor(view, manual) : undefined;
+  };
+  const reading = useReadingActivity({
+    accountScope, libraryId, workId: nodeId, itemId: nodeId, active: canRecord, ready: canRecord, waitForInitialRestore,
+    generation: readingGeneration, pageKey: preview ? 'markdown' : 'editor',
+    viewport: () => preview ? markdownViewport.current : editorViewRef.current?.scrollDOM,
+    read: readAnchor,
+    locate: (id, anchor, fromMark) => {
+      if (id !== nodeId || anchor.kind !== 'text' || !anchor.line) return 'invalid';
+      if (preview) {
+        const stage = markdownViewport.current;
+        if (!stage) return 'pending';
+        if (!fromMark && readAnchor()?.line === anchor.line) return 'located';
+        return revealMarkdownLine(stage, anchor.line) ? 'located' : 'invalid';
+      }
+      const view = editorViewRef.current;
+      if (!view?.dom.isConnected) return 'pending';
+      if (restoreFrameRef.current != null) {
+        cancelAnimationFrame(restoreFrameRef.current);
+        restoreFrameRef.current = null;
+      }
+      return revealEditorLine(view, anchor, fromMark) ? 'located' : 'invalid';
+    },
+  });
 
   if (!active && content === null) return null;
 
@@ -1157,7 +1200,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       ) : loadFailed ? (
         <div className="state-error" role="alert">{t('viewer.text.loadFailed')}</div>
       ) : isMarkdown && !markdownSourceMode ? (
-        <div className="markdown-stage" data-workspace-scroll="blocks" ref={markdownViewport}
+        <div className="markdown-stage" data-workspace-scroll="blocks" ref={markdownViewport} tabIndex={0}
           onScroll={scheduleSessionCapture}>
           <MarkdownDocument>{content ?? ''}</MarkdownDocument>
         </div>
@@ -1225,6 +1268,10 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
         {localReadOnly && <span className="status-item">{t('viewer.text.localReadOnly')}</span>}
         <div className="footer-actions">
+          {canRecord && reading.target && (
+            <ActivityMarkButton key={readingGeneration} className="icon-action-btn" mode="text" target={reading.target}
+              anchor={() => readAnchor(true)} />
+          )}
           {isMarkdown ? <Button aria-label={markdownSourceMode ? t('viewer.text.switchMarkdownPreview') : t('viewer.text.switchMarkdownSource')}
             className={`markdown-mode-toggle ${markdownSourceMode ? 'is-source' : 'is-rendered'}`}
             icon={markdownSourceMode ? <Code2 size={16} strokeWidth={1.25} /> : <Eye size={16} strokeWidth={1.25} />}

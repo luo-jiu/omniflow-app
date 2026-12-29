@@ -4,6 +4,7 @@ import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 
 interface ComicFlipImageProps {
   nodeId: number;
+  onPaint?: () => void;
   src: string;
   name: string;
   zoom: number;
@@ -11,7 +12,7 @@ interface ComicFlipImageProps {
   labels?: readonly FileLabelBadge[];
 }
 
-export function ComicFlipImage({ nodeId, src, name, zoom, quarterTurns, labels }: ComicFlipImageProps) {
+export function ComicFlipImage({ onPaint, nodeId, src, name, zoom, quarterTurns, labels }: ComicFlipImageProps) {
   const [ratio, setRatio] = useState(0);
 
   // The image fills the panel with object-fit: contain. The centered overlay
@@ -30,7 +31,10 @@ export function ComicFlipImage({ nodeId, src, name, zoom, quarterTurns, labels }
       draggable={false}
       onLoad={event => {
         const { naturalWidth, naturalHeight } = event.currentTarget;
-        if (naturalWidth > 0 && naturalHeight > 0) setRatio(naturalWidth / naturalHeight);
+        if (naturalWidth > 0 && naturalHeight > 0) {
+          setRatio(naturalWidth / naturalHeight);
+          onPaint?.();
+        }
       }}
       style={{ transform: `rotate(${-90 * quarterTurns}deg)` }}
     />

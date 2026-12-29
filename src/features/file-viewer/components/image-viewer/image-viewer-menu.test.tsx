@@ -98,7 +98,7 @@ it('assigns a rounded icon to each native action and uses the counterclockwise r
 
 it('uses the image node for custom label dots and the very first menu, and skips local previews', async () => {
   const store = createFileLabelBadgeStore(3);
-  const blue = { id: 76, name: 'Sky', color: '#4CA0FF', enabled: 1, sortOrder: 0 };
+  const blue = { id: 76, name: 'Sky', color: '#4CA0FF', usage: 'file_label' as const, enabled: 1, sortOrder: 0 };
   const open = vi.fn();
   const fileLabelPicker = {
     libraryId: 3, quickLabels: [blue], open, toggleQuickLabel: vi.fn(),

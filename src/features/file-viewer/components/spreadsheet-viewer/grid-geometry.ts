@@ -1,4 +1,4 @@
-import { type Merge, type Point, type Sheet } from './model';
+import { parseAddress, type Merge, type Point, type Sheet } from './model';
 
 export const headerHeight = 28;
 export const rowHeaderWidth = 58;
@@ -55,10 +55,20 @@ function makeAxis(count: number, sizes: Map<number, number>, fallback: number) {
   return { offsets, size: offsets[count], range, renderBand, count, next };
 }
 
+const MIN_VISIBLE_COLUMNS = 18;
+const MIN_VISIBLE_ROWS = 40;
+
+export function resolveVisibleCell(sheet: Sheet, address: string) {
+  const point = parseAddress(address);
+  if (!point || point.row >= Math.max(MIN_VISIBLE_ROWS, sheet.rows) || point.col >= Math.max(MIN_VISIBLE_COLUMNS, sheet.cols)
+    || sheet.heights.get(point.row) === 0 || sheet.widths.get(point.col) === 0) return;
+  return point;
+}
+
 export function sheetAxes(sheet: Sheet) {
   return {
-    x: makeAxis(Math.max(18, sheet.cols), sheet.widths, 112),
-    y: makeAxis(Math.max(40, sheet.rows), sheet.heights, 28),
+    x: makeAxis(Math.max(MIN_VISIBLE_COLUMNS, sheet.cols), sheet.widths, 112),
+    y: makeAxis(Math.max(MIN_VISIBLE_ROWS, sheet.rows), sheet.heights, 28),
   };
 }
 

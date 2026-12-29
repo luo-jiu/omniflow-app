@@ -6,6 +6,7 @@ import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-co
 import type { AppLocale } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
 import { batchGetFileLinks, getChildrenByNodeId } from '@/features/file-explorer/services/file.api';
+import * as activity from '@/features/personal-activity';
 import ComicViewer from './index';
 import ComicReaderDock from './ComicReaderDock';
 
@@ -144,6 +145,86 @@ beforeEach(async () => {
   act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('flip'));
 });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
+
+it.each(['rail', 'scrolling', 'wheel', 'bottom', 'spread', 'unloaded', 'fits'])('records only the painted comic destination (%s)', async motion => {
+  act(() => renderer.unmount());
+  vi.useFakeTimers();
+  const prepare = vi.spyOn(activity, 'prepareReadingActivity').mockResolvedValue('ready');
+  const report = vi.spyOn(activity, 'reportActivity').mockResolvedValue(undefined);
+  try {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    Object.assign(window, { setTimeout, clearTimeout, requestAnimationFrame: (cb: () => void) => setTimeout(cb, 16) });
+    const columns = motion === 'spread' ? 2 : 1;
+    const short = ['bottom', 'spread', 'unloaded', 'fits'].includes(motion);
+    const height = motion === 'fits' ? 150 : short ? 400 : 1000;
+    const ids = short ? [1, 2, 3, 4] : [1, 2, 3];
+    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce(ids.map(id => ({ id, name: `${id}.png`, ext: 'png', type: 'file' })));
+    vi.mocked(batchGetFileLinks).mockResolvedValueOnce(new Map(ids.map(id => [id, `https://fixture.invalid/${id}.png`])));
+    const bounds = { left: 0, right: 800, top: 0, bottom: 600 };
+    const viewport = Object.assign(new EventTarget(), {
+      ownerDocument: Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true, defaultView: window }),
+      isConnected: true, clientWidth: 800, clientHeight: 600, scrollHeight: ids.length * height / columns, scrollTop: 0,
+      getBoundingClientRect: () => bounds,
+    });
+    await act(async () => {
+      renderer = TestRenderer.create(reader(), {
+        createNodeMock: node => {
+          if (node.props.className === 'pages-scroll') return viewport;
+          if (node.props.className !== 'page-shell') return null;
+          const id = node.props['data-comic-page-node-id'];
+          const offsetTop = Math.floor((id - 1) / columns) * height;
+          return {
+            offsetTop, offsetHeight: height,
+            querySelector: () => ({
+              complete: motion !== 'unloaded' || id !== 4, naturalWidth: 800, isConnected: true,
+              getBoundingClientRect: () => ({ ...bounds, top: offsetTop - viewport.scrollTop, bottom: offsetTop + height - viewport.scrollTop }),
+            }),
+          };
+        },
+      });
+    });
+    const dock = () => renderer.root.findByType(ComicReaderDock).props;
+    if (columns === 2) act(() => dock().onColumnsChange(2));
+    if (motion === 'wheel' || short) {
+      act(() => {
+        if (motion !== 'fits') viewport.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: 100, deltaX: 0 }));
+        viewport.scrollTop = short ? Math.max(0, viewport.scrollHeight - viewport.clientHeight - 1) : 1200;
+        viewport.dispatchEvent(new Event('scroll'));
+        renderer.root.findByProps({ className: 'pages-scroll' }).props.onScroll();
+      });
+      await act(async () => { vi.advanceTimersByTime(16); });
+    } else {
+      act(() => dock().onProgressChange(0.5));
+      for (let i = 0; i < 4; i++) await act(async () => { vi.advanceTimersByTime(80); });
+    }
+    const expected = motion === 'fits' ? 1 : motion === 'bottom' ? 4 : short ? 3 : 2;
+    expect(dock().page).toBe(expected);
+    if (motion === 'bottom') {
+      act(() => { viewport.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: 50, deltaX: 0 })); });
+    }
+    const passive = motion === 'scrolling' || motion === 'fits';
+    if (motion === 'scrolling') {
+      for (let i = 0; i < 10; i++) {
+        act(() => { vi.advanceTimersByTime(180); });
+        viewport.scrollTop += 10;
+        act(() => { viewport.dispatchEvent(new Event('scroll')); });
+      }
+    }
+    act(() => { vi.advanceTimersByTime(passive ? (motion === 'fits' ? 1900 : 190) : 299); });
+    expect(report).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(passive ? 110 : 1); });
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({
+      workId: 12, itemId: expected, anchor: { kind: 'comic', page: expected, totalPages: ids.length },
+      ...(passive ? { dwellMs: 2000 } : { dwellMs: 300, navigated: true }),
+    }));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(report).toHaveBeenCalledOnce();
+  } finally {
+    prepare.mockRestore();
+    report.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 it('does not pan or turn a page after an ordinary drag, but still turns on a simple click', () => {
   drag();

@@ -1,3 +1,4 @@
+import { imageActivityStyles } from '@/features/archive-viewer/components/archive-activity-styles';
 import styled from 'styled-components';
 import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
@@ -65,6 +66,8 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-card {
+    ${imageActivityStyles}
+    overflow: hidden;
     position: relative;
     align-self: start;
     min-width: 0;
@@ -97,14 +100,14 @@ export const GalleryViewerWrapper = styled.div`
     display: grid;
     align-content: start;
     align-items: start;
-    gap: 14px;
+    gap: 12px;
     will-change: transform;
   }
 
   .gallery-card:focus-visible {
     outline: 2px solid var(--semi-color-focus-border);
     outline-offset: 3px;
-    border-radius: 8px;
+    border-radius: 9px;
   }
 
   .gallery-thumb {
@@ -150,6 +153,7 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-thumb-retry {
+    z-index: 3;
     position: absolute;
     inset: 0;
     display: grid;
