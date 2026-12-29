@@ -24,6 +24,8 @@ export interface EmbeddedBrowserPageDragFallbackResource {
 }
 
 export interface EmbeddedBrowserStagePageDragRequest {
+  /** Match only the active tab's recorded drag. Never fetch this URL as a fallback. */
+  requireCapturedSourceUrl?: string;
   fallbackResources?: EmbeddedBrowserPageDragFallbackResource[];
   sessionId?: string;
   tabId?: string;

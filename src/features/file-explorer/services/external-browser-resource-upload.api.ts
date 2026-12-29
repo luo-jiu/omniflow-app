@@ -7,14 +7,15 @@ import {
   type EmbeddedBrowserStagePageDragRequest,
 } from '@/features/file-transfer/model/browser-drag-transfer';
 import { normalizeDownloadFileName } from '@/features/file-transfer/model/download-file-name';
+import { CollectorFailure } from '@/shared/chrome-collector';
 
 type FileWithPath = File & { path: string };
 
-export interface ExternalBrowserResourceDrop {
-  fallbackResources: EmbeddedBrowserPageDragFallbackResource[];
-  sessionId?: string;
-  tabId?: string;
-}
+export type ExternalBrowserResourceDrop =
+  | { publicImage: true; fallbackResources: [EmbeddedBrowserPageDragFallbackResource]; sessionId?: never; tabId?: never }
+  | { publicImage?: false; fallbackResources: EmbeddedBrowserPageDragFallbackResource[]; sessionId?: string; tabId?: string };
+
+const PUBLIC_IMAGE_EXTENSIONS = new Set(['gif', 'jpeg', 'jpg', 'png', 'webp']);
 
 const RESOURCE_EXTENSIONS = new Set([
   '7z', 'apng', 'avif', 'avi', 'bmp', 'csv', 'doc', 'docx', 'epub', 'flac', 'gif', 'gz',
@@ -104,8 +105,7 @@ function fileNameFromUrl(url: string, index: number): string {
   return `web-resource-${index + 1}`;
 }
 
-function parseCustomDragSource(dataTransfer: DataTransfer) {
-  const rawValue = dataTransfer.getData(EMBEDDED_BROWSER_PAGE_DRAG_DATA_TYPE);
+function parseCustomDragSource(rawValue: string) {
   if (!rawValue) return null;
   try {
     const parsed = JSON.parse(rawValue) as Record<string, unknown>;
@@ -172,10 +172,14 @@ function extractHtmlResources(
   seen: Set<string>,
 ) {
   if (!html) return;
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  // Keep untrusted image and frame elements inert while inspecting their attributes.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const doc = template.content;
   const baseUrl = normalizeUrl(doc.querySelector('base[href]')?.getAttribute('href') || '');
 
-  doc.querySelectorAll('img').forEach((element) => {
+  const images = doc.querySelectorAll('img');
+  images.forEach((element) => {
     const sourceUrl = extractSrcsetCandidate(element.getAttribute('srcset') || '')
       || element.getAttribute('data-src')
       || element.getAttribute('data-original')
@@ -190,7 +194,8 @@ function extractHtmlResources(
     });
   });
 
-  doc.querySelectorAll('a[href][download]').forEach((element) => {
+  const downloads = doc.querySelectorAll('a[href][download]');
+  downloads.forEach((element) => {
     pushResource(resources, seen, {
       allowNoKnownExtension: true,
       mimeType: element.getAttribute('type') || undefined,
@@ -201,7 +206,8 @@ function extractHtmlResources(
     });
   });
 
-  doc.querySelectorAll('video[src],audio[src],source[src]').forEach((element) => {
+  const media = doc.querySelectorAll('video[src],audio[src],source[src]');
+  media.forEach((element) => {
     pushResource(resources, seen, {
       allowNoKnownExtension: true,
       mimeType: element.getAttribute('type') || undefined,
@@ -210,12 +216,31 @@ function extractHtmlResources(
       url: element.getAttribute('src') || '',
     });
   });
+  if (images.length === 1 && !media.length && Array.from(downloads).every(link => link.contains(images[0]))) {
+    const image = resources.find(resource => resource.sourceKind === 'image');
+    const link = images[0].closest('a[href]');
+    if (image) return { image, href: normalizeUrl(link?.getAttribute('href') || '', baseUrl) };
+  }
+}
+
+function publicImageDrop(
+  image: EmbeddedBrowserPageDragFallbackResource,
+  explicitImage: boolean,
+): ExternalBrowserResourceDrop | undefined {
+  const url = new URL(image.sourceUrl);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
+  const extension = extensionFromUrl(image.sourceUrl);
+  if (!PUBLIC_IMAGE_EXTENSIONS.has(extension) && (!explicitImage || RESOURCE_EXTENSIONS.has(extension))) return;
+  if (url.username || url.password) return { fallbackResources: [] };
+  return { fallbackResources: [image], publicImage: true };
 }
 
 export function extractExternalBrowserResourceDrop(
   dataTransfer: DataTransfer,
 ): ExternalBrowserResourceDrop {
-  const customSource = parseCustomDragSource(dataTransfer);
+  const customData = dataTransfer.getData(EMBEDDED_BROWSER_PAGE_DRAG_DATA_TYPE);
+  const embedded = Boolean(customData) || normalizeDataTransferTypes(dataTransfer).includes(EMBEDDED_BROWSER_PAGE_DRAG_DATA_TYPE);
+  const customSource = parseCustomDragSource(customData);
   const resources: EmbeddedBrowserPageDragFallbackResource[] = [];
   const seen = new Set<string>();
 
@@ -228,10 +253,18 @@ export function extractExternalBrowserResourceDrop(
   }
 
   const html = dataTransfer.getData('text/html');
-  extractHtmlResources(html, resources, seen);
+  const singleImage = extractHtmlResources(html, resources, seen);
+  const uris = extractUrlsFromUriList(dataTransfer.getData('text/uri-list'));
+  if (!embedded && singleImage && (uris.length <= 1 || uris.every(uri => {
+    const url = normalizeUrl(uri);
+    return url && (url === singleImage.image.sourceUrl || url === singleImage.href);
+  }))) {
+    // A linked image can carry its enclosing page as both URI and plain text.
+    return publicImageDrop(singleImage.image, true) ?? { fallbackResources: [singleImage.image] };
+  }
 
   const allowUnknownUri = resources.some((resource) => resource.sourceKind === 'image');
-  extractUrlsFromUriList(dataTransfer.getData('text/uri-list')).forEach((url) => {
+  uris.forEach((url) => {
     pushResource(resources, seen, {
       allowNoKnownExtension: allowUnknownUri,
       sourceKind: allowUnknownUri ? 'image' : 'unknown',
@@ -246,6 +279,17 @@ export function extractExternalBrowserResourceDrop(
       sourceKind: 'unknown',
       url: plainUrl,
     });
+  }
+
+  if (!embedded && resources.length === 1 && resources[0].sourceKind !== 'media') {
+    const [resource] = resources;
+    const drop = publicImageDrop(resource, false);
+    if (drop) {
+      // Never send ambiguous image addresses to a possibly signed-in browser.
+      const consistent = !/<img\b/i.test(html) && uris.every(uri => normalizeUrl(uri) === resource.sourceUrl)
+        && (!plainUrl || plainUrl === resource.sourceUrl);
+      return consistent ? drop : { fallbackResources: [] };
+    }
   }
 
   return {
@@ -278,10 +322,23 @@ function toUploadCandidate(input: {
 
 export async function stageExternalBrowserResourceUploadCandidates(
   drop: ExternalBrowserResourceDrop,
+  isCurrent: () => boolean = () => true,
 ): Promise<UploadCandidateFile[]> {
   const stagePageDrag = window.electronEmbeddedBrowser?.stagePageDrag;
   if (typeof stagePageDrag !== 'function') {
     throw new Error('当前环境不支持内置浏览器资源拖拽导入');
+  }
+  if (drop.publicImage) {
+    // A WebContentsView boundary can strip the marker. Only an explicit miss
+    // may continue anonymously. A denied or failed capture must not be retried.
+    const source = drop.fallbackResources[0].sourceUrl;
+    const captured = await stagePageDrag({ requireCapturedSourceUrl: source });
+    if (!Array.isArray(captured)) throw new CollectorFailure('internalError');
+    if (captured.length) return captured.map(toUploadCandidate);
+    if (!isCurrent()) throw new CollectorFailure('sessionChanged');
+    const staged = await window.electronChromeCollector?.stageDroppedImage(source);
+    if (!staged?.ok) throw new CollectorFailure(staged?.error ?? 'unavailable');
+    return [toUploadCandidate(staged)];
   }
   const request: EmbeddedBrowserStagePageDragRequest = {
     fallbackResources: drop.fallbackResources,

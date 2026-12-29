@@ -79,7 +79,7 @@ it.each([
 });
 
 it.each([
-  { archiveMode: 0, label: '开启归档...', stroke: 'currentColor' },
+  { archiveMode: 0, label: '开启归档', stroke: 'currentColor' },
   { archiveMode: 1, label: '关闭归档', stroke: '#009688' },
 ])('uses the archive box and its state-dependent stroke for $label', ({ archiveMode, label, stroke }) => {
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });

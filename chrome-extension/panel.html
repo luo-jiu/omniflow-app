@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OmniFlow</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M14 2v4h-4M2 14v-4h4M14 6A6.3 6.3 0 0 0 2 6M2 10a6.3 6.3 0 0 0 12 0"/></symbol>
+    <symbol id="i-power" viewBox="0 0 16 16"><path d="M8 1.5V8M4.4 3.8a5.9 5.9 0 1 0 7.2 0"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></symbol>
+    <symbol id="i-next" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+    <symbol id="i-tree-chevron" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M7.9 20.17a1.25 1.25 0 0 1-.07-1.77l5.71-6.15-5.7-6.15a1.25 1.25 0 0 1 1.83-1.7l6.5 7c.44.48.44 1.22 0 1.7l-6.5 7c-.47.5-1.26.54-1.77.07Z"/></symbol>
+    <symbol id="i-library" viewBox="0 0 16 16"><rect x="1.5" y="2" width="3" height="12" rx=".7"/><rect x="5" y="2" width="3" height="12" rx=".7"/><path d="m9.5 3.4 3-.8 2.5 10.8-3 .7Z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 16 16"><path d="m9 1.5 5.5 5.4M10 2.6 6.5 6.1l-2.3.1-1.3 1.3 5.6 5.6 1.3-1.3.1-2.3L13.4 6M5.7 10.3 2 14"/></symbol>
+    <symbol id="i-image" viewBox="0 0 16 16"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="m1.5 11 3-3L8 11l3.5-4.5 3 3"/><circle cx="6.5" cy="5.5" r="1"/></symbol>
+    <symbol id="i-done" viewBox="0 0 16 16"><path d="m2.5 8.5 3.5 3.5L13.5 4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5v4M8 11v.2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l3 1.5"/></symbol>
+  </svg>
+
+  <aside id="notice" class="banner warning" hidden>
+    <span data-icon="alert"></span><span id="feedback" role="alert"></span>
+    <button id="dismiss" class="icon-button" data-label="dismiss" data-icon="x"></button>
+  </aside>
+  <aside id="pending" class="banner" hidden>
+    <span data-icon="image"></span>
+    <strong role="status" data-t="pending"></strong>
+    <button id="discard" class="icon-button" data-label="discard" data-icon="x"></button>
+  </aside>
+
+  <section id="intro" hidden>
+    <svg class="illustration" viewBox="0 0 156 112" fill="none" aria-hidden="true">
+      <path d="M28 48h64a9 9 0 0 1 9 9v27a9 9 0 0 1-9 9H28a9 9 0 0 1-9-9V43a9 9 0 0 1 9-9h19l12 14" fill="var(--faint)" stroke="currentColor" stroke-width="2"/>
+      <g transform="rotate(10 110 45)" stroke="currentColor" stroke-width="2">
+        <rect x="75" y="15" width="62" height="51" rx="8" fill="var(--surface)"/>
+        <path d="m76 54 17-15 13 11 12-17 18 16v10a7 7 0 0 1-7 7H82a6 6 0 0 1-6-6Z" fill="var(--soft)"/>
+        <circle cx="101" cy="29" r="5" fill="var(--soft)"/>
+      </g>
+      <path d="M32 54h65a7 7 0 0 1 7 8l-5 24a9 9 0 0 1-9 7H26a7 7 0 0 1-7-8l5-24a8 8 0 0 1 8-7Z" fill="var(--soft)" stroke="currentColor" stroke-width="2"/>
+      <path d="M62 65v17m-8-8 8 8 8-8M48 14v8m-4-4h8m72 64v8m-4-4h8" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1 data-t="intro"></h1>
+    <button id="connect" class="primary" data-t="connect"></button>
+  </section>
+
+  <main id="workspace" hidden>
+    <div class="destinations">
+      <div class="select-line">
+        <span data-icon="library"></span>
+        <select id="library" data-label="library"></select>
+        <span id="connection" role="status"></span>
+        <button id="reload" class="icon-button" data-label="reload" data-icon="refresh"></button>
+        <button id="disconnect" class="icon-button" data-label="disconnect" data-icon="power"></button>
+      </div>
+      <button id="more-libraries" class="action" data-t="moreLibraries" hidden></button>
+      <div id="pinned" hidden></div>
+    </div>
+    <div class="browse">
+      <section id="recent" hidden>
+        <div class="section-bar">
+          <h2 data-t="recent"></h2>
+          <button id="clear-recent" class="action" data-t="clearRecent"></button>
+        </div>
+        <ul id="recent-list"></ul>
+      </section>
+      <ul id="tree" data-label="folders"></ul>
+    </div>
+  </main>
+
+  <section id="activity" hidden>
+    <div class="activity-head">
+      <button id="activity-toggle" aria-expanded="true" aria-controls="tasks">
+        <span data-icon="clock"></span><strong data-t="activity"></strong>
+        <span id="summary" role="status"></span>
+        <span data-icon="next"></span>
+      </button>
+      <button id="refresh" class="icon-button" data-label="refresh" data-icon="refresh"></button>
+    </div>
+    <ul id="tasks"></ul>
+  </section>
+  <div id="drop-blank" data-t="dropBlank"></div>
+</body>
+</html>

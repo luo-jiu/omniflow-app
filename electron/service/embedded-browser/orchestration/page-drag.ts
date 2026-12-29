@@ -11,11 +11,16 @@ export function createPageDrag(
   getRuntime: () => Pick<EmbeddedBrowserCaptureRuntime, 'access'> | null,
 ) {
   return async function handleStagePageDrag(sender: Electron.WebContents, input: EmbeddedBrowserStagePageDragRequest) {
+    const captureOnly = input?.requireCapturedSourceUrl !== undefined
     const tabId = input?.tabId || activeTab(sender)
-    if ((tabId && !ownsTab(sender, tabId)) || (input?.sessionId && !tabId)) throw new Error('网页不属于当前工作区')
+    if ((captureOnly && (input.tabId !== undefined || input.sessionId !== undefined || input.fallbackResources !== undefined))
+      || (tabId && !ownsTab(sender, tabId)) || (input?.sessionId && !tabId)) {
+      throw new Error('网页不属于当前工作区')
+    }
+    if (captureOnly && !tabId) return []
     const request = { ...input, tabId }
     return stageEmbeddedBrowserPageDrag(request, {
-      browserSession: getEmbeddedBrowserSession(),
+      get browserSession() { return getEmbeddedBrowserSession() },
       fetchCapturedResource: async ({ resourceId, signal, tabId: resourceTabId }) => {
         const captureRuntime = getRuntime()
         if (!captureRuntime) {

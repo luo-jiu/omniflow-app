@@ -41,6 +41,15 @@ export interface UploadCandidateFile {
 
 type FileWithPath = File & { path: string };
 
+// A browser can supply a virtual File alongside the dragged image URL. Neither
+// a zero byte count nor a failure to enumerate disk contents proves that.
+export function isSinglePathlessImageDrop(files: File[]): boolean {
+  if (files.length !== 1) return false;
+  const [file] = files;
+  if (file.webkitRelativePath || (file.type && !file.type.startsWith('image/'))) return false;
+  return window.electronAPI?.getDroppedFilePath?.(file) === '';
+}
+
 export function toDroppedUploadCandidate(file: File): UploadCandidateFile {
   const relativePath = normalizeRelativePath(file.webkitRelativePath || file.name) || file.name;
   const getDroppedFilePath = window.electronAPI?.getDroppedFilePath;

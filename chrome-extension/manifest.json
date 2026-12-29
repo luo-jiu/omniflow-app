@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "version": "0.1.3",
+  "name": "__MSG_name__",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtykUzhjzmL9Oi2/jVKQX5XwTtWD0UfTEYhuP6w9Q7FrFkZ0uelcXbwpshCq+jbuGv8+9I5zDqgPVy3oilU4LkkOqNGTQUpDq8xcq6ghODxrn+QxqOgb07wKQwVyo48Jq2U+VHJ8sq5Ik9nvE/veusQGF1f9eH78nMJEYtAQbPs5fSLcq+ENjM1r84P8MQz99m/7INVB4vYtZ/+0aoY+/L0AeR+XC7okSCmKy3fAGs5Z3/heMYGgUrmRVwD8Z7Ms49pSUKkh9x3kUrB5E3OhkeGekNtZ34rBdZyJO7Bnq5iWau4ZydoyiG428ko1Rk3GfTfltn56AFYbYyTG/kd14TwIDAQAB",
+  "incognito": "not_allowed",
+  "permissions": [
+    "contextMenus",
+    "sidePanel",
+    "storage",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "__MSG_action__",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

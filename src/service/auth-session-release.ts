@@ -85,6 +85,7 @@ async function disposeWorkspaces(reason: string) {
 // Revoke the trusted desktop binding before asynchronous draft/workspace teardown.
 export function releaseDesktopAccountBinding() {
   if (typeof window !== 'undefined') {
+    void window.electronChromeCollector?.bind(null).catch(() => undefined);
     void window.electronAccountPreferences?.bind(null).catch(() => undefined);
     void window.electronLibraryAccess?.bindCliOwner(null).catch(() => undefined);
   }

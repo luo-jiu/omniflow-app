@@ -9,6 +9,8 @@ import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import { uploadManager } from '@/utils/uploadManager.ts';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { CollectorFailure } from '@/shared/chrome-collector';
+import { getTranslator } from '@/shared/i18n';
 import { useDirectoryUpload } from './useDirectoryUpload';
 
 const mocks = vi.hoisted(() => ({
@@ -35,7 +37,8 @@ vi.mock('@douyinfe/semi-ui', () => ({
   },
 }));
 
-vi.mock('@/features/file-explorer/services/desktop-upload-picker.api', () => ({
+vi.mock('@/features/file-explorer/services/desktop-upload-picker.api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/file-explorer/services/desktop-upload-picker.api')>(),
   collectDroppedUploadCandidates: mocks.collectDropped,
   pickUploadFilesFromDesktop: vi.fn(),
   pickUploadFoldersFromDesktop: vi.fn(),
@@ -142,6 +145,110 @@ afterEach(() => {
 });
 
 describe('directory drop upload', () => {
+  it('reads a pathless browser File during drop, then cleans its staged image on cancel without retry', async () => {
+    const service = await vi.importActual<typeof import('@/features/file-explorer/services/external-browser-resource-upload.api')>(
+      '@/features/file-explorer/services/external-browser-resource-upload.api',
+    );
+    mocks.stageResources.mockImplementationOnce(service.stageExternalBrowserResourceUploadCandidates);
+    const stageDroppedImage = vi.fn().mockResolvedValue({
+      ok: true, fileName: 'photo.jpg', filePath: '/fixture/drag/photo.jpg', size: 9, mimeType: 'image/jpeg', cleanupPath: '/fixture/drag',
+    });
+    const stagePageDrag = vi.fn().mockResolvedValue([]);
+    Object.assign(window, { electronChromeCollector: { stageDroppedImage }, electronEmbeddedBrowser: { stagePageDrag } });
+    Object.assign(window.electronAPI, { getDroppedFilePath: () => '' });
+    mocks.openUploadConfirm.mockReturnValueOnce({ result: Promise.resolve({ type: 'cancel' }) });
+    const event = dropEvent([new File([], '')], imageUrl);
+    const { actions } = mountUpload();
+    const pending = actions.handleExternalDropOnFolder(target, event);
+    event.dataTransfer.getData = () => { throw new Error('drop event expired'); };
+    await pending;
+    await vi.waitFor(() => expect(mocks.cleanup).toHaveBeenCalledWith('/fixture/drag'));
+    expect(stagePageDrag.mock.calls).toEqual([[{ requireCapturedSourceUrl: imageUrl }]]);
+    expect(stageDroppedImage.mock.calls).toEqual([[imageUrl]]);
+    expect(mocks.openUploadConfirm).toHaveBeenCalledOnce();
+    expect(mocks.collectDropped).not.toHaveBeenCalled();
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+  });
+
+  it('never uses a browser URL after an unreadable path, disk rejection, empty scan, partial scan or cancellation', async () => {
+    vi.spyOn(runtimeLogger, 'warn').mockImplementation(() => undefined);
+    const file = new File([], 'empty.jpg', { type: 'image/jpeg' });
+    const denied = new Error('denied');
+    const getDroppedFilePath = vi.fn().mockImplementationOnce(() => { throw denied; }).mockReturnValue('/fixture/empty.jpg');
+    Object.assign(window.electronAPI, { getDroppedFilePath });
+    mocks.collectDropped.mockRejectedValueOnce(denied).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ file, relativePath: file.name }]);
+    mocks.openUploadConfirm.mockReturnValueOnce({ result: Promise.resolve({ type: 'cancel' }) });
+    const { actions } = mountUpload();
+    for (let i = 0; i < 3; i++) await actions.handleExternalDropOnFolder(target, dropEvent([file], imageUrl));
+    const mixed = [file, new File([], 'virtual.jpg')];
+    await actions.handleExternalDropOnFolder(target, dropEvent(mixed, imageUrl));
+    expect(mocks.collectDropped.mock.calls).toEqual([[[file]], [[file]], [mixed]]);
+    expect(mocks.error).toHaveBeenCalledTimes(2);
+    expect(mocks.warning).toHaveBeenCalledOnce();
+    expect(mocks.openUploadConfirm).toHaveBeenCalledOnce();
+    expect(mocks.stageResources).not.toHaveBeenCalled();
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch a pathless image from MIME alone, an ordinary link or a non-image resource', async () => {
+    Object.assign(window.electronAPI, { getDroppedFilePath: () => '' });
+    const { actions } = mountUpload();
+    const file = new File([], 'photo.jpg', { type: 'image/jpeg' });
+    for (const uri of ['', 'https://example.test/page', 'https://example.test/notes.pdf']) {
+      await actions.handleExternalDropOnFolder(target, dropEvent([file], uri));
+    }
+    expect(mocks.warning).toHaveBeenCalledTimes(3);
+    expect(mocks.stageResources).not.toHaveBeenCalled();
+    expect(mocks.collectDropped).not.toHaveBeenCalled();
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+  });
+
+  it('does not expose a rejected public image URL or reopen the drop locally', async () => {
+    const warn = vi.spyOn(runtimeLogger, 'warn').mockImplementation(() => undefined);
+    const uri = imageUrl + '?fixture=private';
+    mocks.stageResources.mockRejectedValueOnce(new Error(uri));
+    const { actions } = mountUpload();
+    await actions.handleExternalDropOnFolder(target, dropEvent([], uri));
+    expect(mocks.error).toHaveBeenCalledWith('网页资源读取失败');
+    expect(warn).not.toHaveBeenCalled();
+    expect(mocks.stageResources).toHaveBeenCalledOnce();
+    expect(mocks.collectDropped).not.toHaveBeenCalled();
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['tooLarge', 'upload.feedback.publicImageTooLarge'],
+    ['notImage', 'upload.feedback.publicImageFormat'],
+    ['blockedSource', 'upload.feedback.publicImageUnavailable'],
+    ['invalidSource', 'upload.feedback.publicImageUnavailable'],
+    ['unavailable', 'upload.feedback.publicImageUnavailable'],
+    ['timeout', 'upload.feedback.resourcesFailed'],
+  ] as const)('explains a public image failure without logging its source (%s)', async (code, key) => {
+    const warn = vi.spyOn(runtimeLogger, 'warn').mockImplementation(() => undefined);
+    mocks.stageResources.mockRejectedValueOnce(new CollectorFailure(code));
+    const { actions } = mountUpload();
+    await actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    expect(mocks.error).toHaveBeenCalledWith(getTranslator('zh-CN')(key));
+    expect(warn).not.toHaveBeenCalled();
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+  });
+
+  it('discards a staged image if the login changes while the public image is being read', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    const token = vi.spyOn(auth, 'getToken').mockReturnValue('fixture-first');
+    let finish!: (files: UploadCandidateFile[]) => void;
+    mocks.stageResources.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { actions } = mountUpload();
+    const pending = actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    token.mockReturnValue('fixture-second');
+    finish([{ cleanupPath: '/fixture/late', file: makeFile('/fixture/late/photo.jpg'), relativePath: 'photo.jpg' }]);
+    await pending;
+    expect(mocks.cleanup).toHaveBeenCalledWith('/fixture/late');
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+  });
+
   it('never starts a queued file or appends a late receipt under a replacement session', async () => {
     vi.stubGlobal('localStorage', { getItem: () => null });
     const token = vi.spyOn(auth, 'getToken').mockReturnValue('fixture-first');
@@ -371,7 +478,7 @@ describe('directory drop upload', () => {
     await vi.waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
     expect(mocks.stageResources).toHaveBeenCalledWith(expect.objectContaining({
       fallbackResources: [expect.objectContaining({ sourceUrl: imageUrl })],
-    }));
+    }), expect.any(Function));
     expect(mocks.runDirectUpload).toHaveBeenCalledWith(expect.objectContaining({
       conflictPolicy: 'auto_rename',
       fileName: 'photo.jpg',

@@ -428,7 +428,7 @@ it('executes the fallback archive toggle by the same action ID after changing la
     .props.onClick({ stopPropagation() {} }));
   act(() => { view = create(render('en-US', 0)); });
   expect(view!.root.findAll(node => node.type === 'div' && node.props.role === 'menu')[0].props['aria-label']).toBe('Context menu');
-  select('Turn on archive mode…');
+  select('Turn on archive mode');
   expect(onAction).toHaveBeenLastCalledWith('archive-mode-on', expect.objectContaining({ label: '原始目录', archiveMode: 0 }));
 
   act(() => view!.update(render('zh-CN', 1)));

@@ -1,7 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectDroppedUploadCandidates, toDroppedUploadCandidate } from './desktop-upload-picker.api';
+import { collectDroppedUploadCandidates, isSinglePathlessImageDrop, toDroppedUploadCandidate } from './desktop-upload-picker.api';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('requires an explicit empty native path for a single browser image or blank placeholder', () => {
+  const empty = new File([], '');
+  const image = new File(['bytes'], 'virtual.jpg', { type: 'image/jpeg' });
+  vi.stubGlobal('window', {});
+  expect(isSinglePathlessImageDrop([empty])).toBe(false);
+  const getDroppedFilePath = vi.fn().mockReturnValue('');
+  vi.stubGlobal('window', { electronAPI: { getDroppedFilePath } });
+  expect(isSinglePathlessImageDrop([empty])).toBe(true);
+  expect(isSinglePathlessImageDrop([image])).toBe(true);
+  expect(isSinglePathlessImageDrop([empty, image])).toBe(false);
+  expect(isSinglePathlessImageDrop([new File([], 'notes.txt', { type: 'text/plain' })])).toBe(false);
+  expect(getDroppedFilePath).toHaveBeenCalledTimes(2);
+  getDroppedFilePath.mockReturnValueOnce('/fixture/empty.jpg').mockReturnValueOnce(undefined);
+  expect(isSinglePathlessImageDrop([empty])).toBe(false);
+  expect(isSinglePathlessImageDrop([empty])).toBe(false);
+});
 
 it('preserves nested destinations and leaf file names for mixed folder and file drops', async () => {
   const roots = [new File([], 'Album'), new File(['notes'], 'notes.txt')];

@@ -1,0 +1,11 @@
+{
+  "name": {
+    "message": "OmniFlow 图片收集"
+  },
+  "description": {
+    "message": "右键或拖放网页图片，保存到 OmniFlow 目录。"
+  },
+  "action": {
+    "message": "在 OmniFlow 中收集图片"
+  }
+}

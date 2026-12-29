@@ -21,6 +21,7 @@ import { LibraryDownloadQueue } from '../src/shared/library-download-concurrency
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
 import { bindAccountPreferences, createDesktopAccountPreferences } from './service/accountPreferences'
+import { createCollectorBroker } from './service/chrome-collector/broker'
 import { createWorkspaceWindowServices } from './service/workspaceWindowServices'
 import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '../src/shared/i18n'
 import { registerWindowControlIpcHandlers } from './service/windowControlIpc'
@@ -265,6 +266,8 @@ const workspaces = new Map<BrowserWindow, {
 }>()
 const accountPreferences = createDesktopAccountPreferences(__OMNIFLOW_API_BASE_URL__)
 let refreshApplicationMenu: (() => void) | undefined
+const chromeCollector = createCollectorBroker(__OMNIFLOW_API_BASE_URL__, primaryWorkspace,
+  () => refreshApplicationMenu?.())
 // Detached file windows share a renderer with their owner. Never redirect
 // a command from a browser, overlay or video window to another workspace.
 function localFileTarget(focused: BrowserWindow | null) {
@@ -348,6 +351,7 @@ function createWindow(libraryId?: number) {
     preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
   }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
   registerDroppedUploadFilesIpc(win.webContents, services.language.trusted)
+  chromeCollector.bind(win, services.language.trusted)
   registerLocalFilePreviewIpc(win, services.language.trusted, workspaceTabWindows.getWindow)
   registerVideoTrackIpc(win, services.language.trusted)
   registerSubtitleToolIpc(win, services.language.trusted)
@@ -464,6 +468,7 @@ function createWindow(libraryId?: number) {
       event.preventDefault()
       const workspace = workspaces.get(win)
       if (workspace) workspace.retired = true
+      chromeCollector.retire(win)
       if (mainWindow === win) mainWindow = primaryWorkspace()
       win.hide()
       win.webContents.send('workspace:close-primary-tabs')
@@ -523,6 +528,7 @@ const appGracefulShutdown = createAppGracefulShutdown({
   },
   cleanup: async () => {
     isQuitting = true
+    chromeCollector.dispose()
     for (const { tabs } of workspaces.values()) tabs.destroyChildren()
     const revokingLibraryUnlocks = Promise.allSettled([mainIpc?.stopCliBroker(), mainIpc?.revokeLibraryUnlocks()])
     agentWorkspaceRendering.shutdown()
@@ -584,6 +590,7 @@ app.on('activate', () => {
 
 app.whenReady().then(async () => {
   installSystemApplicationIcon(process.env.APP_ROOT)
+  void chromeCollector.start().catch(() => console.warn('[chrome-collector] Local bridge unavailable'))
 
   embeddedBrowserMainController.configureSession()
   registerImagePreviewProtocol()
@@ -674,6 +681,8 @@ app.whenReady().then(async () => {
     if (locale === menuLocale) {
       const open = Menu.getApplicationMenu()?.getMenuItemById('open-local-files')
       if (open) open.enabled = !!local
+      const disconnect = Menu.getApplicationMenu()?.getMenuItemById('disconnect-chrome')
+      if (disconnect) disconnect.visible = chromeCollector.connected()
       return
     }
     menuLocale = locale
@@ -706,6 +715,11 @@ app.whenReady().then(async () => {
             const target = localFileTarget(BrowserWindow.getFocusedWindow())
             if (target) target.owner.webContents.send('file:request-open-local', target.id)
           },
+        }, {
+          id: 'disconnect-chrome',
+          label: t('desktop.collector.disconnect'),
+          visible: chromeCollector.connected(),
+          click: chromeCollector.disconnect,
         }],
       },
       {

@@ -3,7 +3,8 @@ import path from 'node:path'
 
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
-const { testTempRoot } = vi.hoisted(() => ({
+const { testTempRoot, getSession } = vi.hoisted(() => ({
+  getSession: vi.fn(),
   testTempRoot: `${String(process.env.TMPDIR || process.env.TEMP || process.env.TMP || '/tmp')
     .replace(/[\\/]$/, '')}/omniflow-page-drag-test-${process.pid}`,
 }))
@@ -13,7 +14,9 @@ vi.mock('electron', () => ({
     getPath: () => testTempRoot,
   },
 }))
+vi.mock('./embeddedBrowserService', () => ({ getEmbeddedBrowserSession: getSession }))
 
+import { createPageDrag } from './embedded-browser/orchestration/page-drag'
 import {
   clearEmbeddedBrowserPageDragSources,
   recordEmbeddedBrowserPageDragSource,
@@ -49,6 +52,7 @@ async function listStagingDirectories() {
 
 afterEach(async () => {
   vi.useRealTimers()
+  getSession.mockReset()
   clearEmbeddedBrowserPageDragSources()
   await rm(path.join(testTempRoot, 'omniflow-import-staging'), { recursive: true, force: true })
 })
@@ -58,6 +62,64 @@ afterAll(async () => {
 })
 
 describe('embeddedBrowserPageDragService', () => {
+  it('recovers only a fresh exact drag from the owning workspace active tab, once', async () => {
+    const sender = {} as Electron.WebContents
+    const sourceUrl = 'https://cdn.example.test/photo.jpg?size=2'
+    const request = { requireCapturedSourceUrl: sourceUrl }
+    const activeTab = vi.fn<() => string | undefined>()
+    const stage = createPageDrag(activeTab, (owner, id) => owner === sender && id === 'active', () => null, () => null)
+    const fetch = vi.fn(async () => new Response('image', { headers: { 'Content-Type': 'image/jpeg' } }))
+    getSession.mockReturnValue({ fetch })
+    recordEmbeddedBrowserPageDragSource('active', {
+      sessionId: 'captured', sourceUrl, sourceKind: 'image', suggestedFileName: 'from-tab.jpg',
+    })
+
+    await expect(stage(sender, request)).resolves.toEqual([])
+    activeTab.mockReturnValue('active')
+    await expect(stage({} as Electron.WebContents, request)).rejects.toThrow()
+    await expect(stage(sender, { ...request, tabId: 'active' })).rejects.toThrow()
+    await expect(stage(sender, { ...request, sessionId: 'captured' })).rejects.toThrow()
+    await expect(stage(sender, { ...request, fallbackResources: [{ sourceUrl }] })).rejects.toThrow()
+    await expect(stage(sender, { requireCapturedSourceUrl: sourceUrl + '3' })).resolves.toEqual([])
+    expect(getSession).not.toHaveBeenCalled()
+    expect(await listStagingDirectories()).toEqual([])
+
+    const [file] = await stage(sender, request)
+    expect(file.fileName).toBe('from-tab.jpg')
+    expect(await readFile(file.filePath, 'utf8')).toBe('image')
+    await expect(stage(sender, request)).resolves.toEqual([])
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith(sourceUrl, expect.objectContaining({ credentials: 'include' }))
+  })
+
+  it('does not open a session on an expired source or another tab, even with fallback metadata', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const sourceUrl = 'https://cdn.example.test/photo.jpg'
+    const request = { tabId: 'active', requireCapturedSourceUrl: sourceUrl, fallbackResources: [{ sourceUrl }] }
+    const fetch = vi.fn(async () => new Response('unexpected'))
+    recordEmbeddedBrowserPageDragSource('active', { sessionId: 'expired', sourceUrl, sourceKind: 'image' })
+    vi.setSystemTime(Date.now() + 30_001)
+    recordEmbeddedBrowserPageDragSource('other', { sessionId: 'fresh', sourceUrl, sourceKind: 'image' })
+    await expect(stageEmbeddedBrowserPageDrag(request, createOptions(fetch))).resolves.toEqual([])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await listStagingDirectories()).toEqual([])
+  })
+
+  it('propagates a captured authority denial without a second browser request', async () => {
+    const sourceUrl = 'https://cdn.example.test/photo.jpg'
+    recordEmbeddedBrowserPageDragSource('active', {
+      sessionId: 'denied', sourceUrl, sourceKind: 'image', resourceId: 'captured-resource',
+    })
+    const fetch = vi.fn(async () => new Response('unexpected'))
+    const fetchCaptured = vi.fn().mockRejectedValue(new Error('denied'))
+    await expect(stageEmbeddedBrowserPageDrag({
+      tabId: 'active', requireCapturedSourceUrl: sourceUrl,
+    }, createOptions(fetch, fetchCaptured))).rejects.toThrow('denied')
+    expect(fetchCaptured).toHaveBeenCalledOnce()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await listStagingDirectories()).toEqual([])
+  })
+
   it('stages an inline resource with a normalized cross-platform file name', async () => {
     const [staged] = await stageEmbeddedBrowserPageDrag({
       fallbackResources: [{

@@ -19,6 +19,8 @@ export interface UploadTaskInput {
   localPath?: string;
   /** Browser downloads own retry while their staged file awaits delivery. */
   retryInUploadCenter?: boolean;
+  clientOperationId?: DirectUploadInput['clientOperationId'];
+  verifyDestination?: DirectUploadInput['verifyDestination'];
   beforeCommit?: DirectUploadInput['beforeCommit'];
   /** Task-owned cleanup follows retries, independent of each attempt's batch observers. */
   afterCommit?: (node: unknown) => void | Promise<void>;

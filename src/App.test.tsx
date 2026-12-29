@@ -16,6 +16,7 @@ vi.mock('@/features/tool-workspace/retained-workspace-store', () => ({
   getRetainedToolWorkspaces: () => [], subscribeToolWorkspaces: () => () => {},
 }));
 vi.mock('@/features/library-workspace/AgentLibraryRunLifecycle', () => ({ default: () => null }));
+vi.mock('@/features/chrome-collector/ChromeCollector', () => ({ default: () => null }));
 vi.mock('@/shared/i18n/react', () => ({ I18nProvider: 'i18n' }));
 vi.mock('@/shared/i18n/SemiI18nProvider', () => ({ SemiI18nProvider: 'semi' }));
 vi.mock('@/features/user/preferences/app-language', () => ({ useAppLanguage: () => 'en-US' }));

@@ -262,9 +262,10 @@ export function clearEmbeddedBrowserPageDragSources(tabId?: string) {
 
 function consumePageDragSource(request: EmbeddedBrowserStagePageDragRequest) {
   pruneExpiredSessions()
-  const requestedSessionId = String(request.sessionId || '').trim()
+  const captureOnlyUrl = request.requireCapturedSourceUrl
+  const requestedSessionId = captureOnlyUrl === undefined ? String(request.sessionId || '').trim() : ''
   const requestedTabId = String(request.tabId || '').trim()
-  const fallbackUrls = new Set(
+  const fallbackUrls = captureOnlyUrl !== undefined ? new Set([captureOnlyUrl]) : new Set(
     (request.fallbackResources || [])
       .map((resource) => normalizeSupportedUrl(resource.sourceUrl))
       .filter(Boolean),
@@ -515,10 +516,8 @@ export async function stageEmbeddedBrowserPageDrag(
   request: EmbeddedBrowserStagePageDragRequest,
   options: StagePageDragOptions,
 ): Promise<EmbeddedBrowserStagedPageDragFile[]> {
-  await mkdir(getPageDragStagingRoot(), { recursive: true })
-  void pruneStaleStagingDirectories()
-
   const capturedSource = consumePageDragSource(request)
+  if (request.requireCapturedSourceUrl !== undefined && !capturedSource) return []
   const resources: PageDragResource[] = capturedSource
     ? [{ ...capturedSource }]
     : normalizeFallbackResources(request.fallbackResources || []).map((resource) => ({
@@ -529,6 +528,8 @@ export async function stageEmbeddedBrowserPageDrag(
     throw new Error('没有识别到可导入的网页文件')
   }
 
+  await mkdir(getPageDragStagingRoot(), { recursive: true })
+  void pruneStaleStagingDirectories()
   const stagingPath = await mkdtemp(path.join(getPageDragStagingRoot(), 'page-drag-'))
   const stagedFiles: EmbeddedBrowserStagedPageDragFile[] = []
   const usedFileNames = new Set<string>()

@@ -205,8 +205,8 @@ describe('directory menu presentation', () => {
   });
 
   it.each([
-    { builtInType: 'DEF', archiveMode: 0, label: '开启归档...', nextAction: 'rename' },
-    { builtInType: 'COMIC', archiveMode: 0, label: '开启归档...', nextAction: 'open-raw-folder' },
+    { builtInType: 'DEF', archiveMode: 0, label: '开启归档', nextAction: 'rename' },
+    { builtInType: 'COMIC', archiveMode: 0, label: '开启归档', nextAction: 'open-raw-folder' },
     { builtInType: 'COMIC', archiveMode: 1, label: '关闭归档', nextAction: 'batch-set-built-in-type' },
   ])('keeps one divider below the quick archive action for $builtInType/$archiveMode', ({ builtInType, archiveMode, label, nextAction }) => {
     const items = buildDirectoryMenuItems({

@@ -23,7 +23,7 @@
   "files.menu.builtInType": "Built-in type",
   "files.menu.archiveMode": "Archive mode",
   "files.menu.disableArchive": "Turn off archive mode",
-  "files.menu.enableArchive": "Turn on archive mode…",
+  "files.menu.enableArchive": "Turn on archive mode",
   "files.menu.modeOff": "Off",
   "files.menu.modeOn": "On",
   "files.menu.batchSetType": "Set built-in type for child folders",

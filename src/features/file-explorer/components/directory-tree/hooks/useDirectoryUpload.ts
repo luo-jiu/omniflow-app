@@ -10,15 +10,18 @@ import { UploadCommitUnknownError } from '@/modules/upload-center/services/uploa
 import { captureUploadOwner } from '@/modules/upload-center/services/upload-owner';
 import { ApiResponseError } from '@/service/request/api-error';
 import { localizeApiError } from '@/service/request/localize-api-error';
+import { CollectorFailure } from '@/shared/chrome-collector';
 import { getListFormatter, getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import {
   collectDroppedUploadCandidates,
+  isSinglePathlessImageDrop,
   pickUploadFilesFromDesktop,
   pickUploadFoldersFromDesktop,
 } from '@/features/file-explorer/services/desktop-upload-picker.api';
 import type { UploadCandidateFile } from '@/features/file-explorer/services/desktop-upload-picker.api';
 import {
+  type ExternalBrowserResourceDrop,
   extractExternalBrowserResourceDrop,
   stageExternalBrowserResourceUploadCandidates,
 } from '@/features/file-explorer/services/external-browser-resource-upload.api';
@@ -86,6 +89,20 @@ function getRenamedUploadName({ fileName, value }: UploadResult): string | undef
   if (typeof node?.name !== 'string' || !node.name) return;
   const savedName = buildFileFullName(node.name, typeof node.ext === 'string' ? node.ext : undefined);
   return savedName !== fileName ? savedName : undefined;
+}
+
+function describePublicImageError(error: unknown): string {
+  const t = getTranslator(getCurrentAppLanguage());
+  if (error instanceof CollectorFailure) {
+    switch (error.code) {
+      case 'tooLarge': return t('upload.feedback.publicImageTooLarge');
+      case 'notImage': return t('upload.feedback.publicImageFormat');
+      case 'blockedSource':
+      case 'invalidSource':
+      case 'unavailable': return t('upload.feedback.publicImageUnavailable');
+    }
+  }
+  return t('upload.feedback.resourcesFailed');
 }
 
 function describeUploadError(reason: unknown): string {
@@ -277,10 +294,10 @@ export function useDirectoryUpload({
     targetNode: UploadModalTargetNode,
     files: UploadCandidateFile[],
     conflictPolicy?: UploadTask['conflictPolicy'],
+    owner = captureUploadOwner(),
   ) => {
     // Keep this guard across all chunks and retries. Changing the visible library
     // after confirmation is fine, but the account and backend must still match.
-    const owner = captureUploadOwner();
     const isCurrent = () => currentUploadScope.current === uploadScope
       && uploadScope.backendScope === API_CONFIG.BASE_URL && owner.current();
     if (!isCurrent()) {
@@ -405,14 +422,19 @@ export function useDirectoryUpload({
 
   const handleExternalDropOnFolder = useCallback(async (treeNode: any, e: React.DragEvent) => {
     const files = Array.from(e.dataTransfer.files || []);
-    const browserResourceDrop = files.length > 0
-      ? null
-      : extractExternalBrowserResourceDrop(e.dataTransfer);
-    if (
-      !files.length
-      && !browserResourceDrop?.sessionId
-      && !browserResourceDrop?.fallbackResources.length
-    ) {
+    let browserResourceDrop: ExternalBrowserResourceDrop | undefined;
+    try {
+      // DataTransfer strings are only readable synchronously during drop.
+      if (!files.length || isSinglePathlessImageDrop(files)) {
+        browserResourceDrop = extractExternalBrowserResourceDrop(e.dataTransfer);
+      }
+    } catch {
+      Toast.error(getTranslator(getCurrentAppLanguage())('upload.feedback.dropReadFailed'));
+      return;
+    }
+    if (browserResourceDrop && (files.length
+      ? !browserResourceDrop.publicImage
+      : !browserResourceDrop.sessionId && !browserResourceDrop.fallbackResources.length)) {
       Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.dropUnsupported'));
       return;
     }
@@ -423,7 +445,7 @@ export function useDirectoryUpload({
       return;
     }
 
-    if (files.length > 0) {
+    if (!browserResourceDrop) {
       const t = getTranslator(getCurrentAppLanguage());
       let candidates: UploadCandidateFile[];
       try {
@@ -446,6 +468,8 @@ export function useDirectoryUpload({
 
     // Cached images often finish before the toast would mount. Slower reads
     // may continue after the user dismisses this notice.
+    const owner = captureUploadOwner();
+    const isCurrent = () => currentUploadScope.current === uploadScope && owner.current();
     let notice: string | undefined;
     const delay = setTimeout(() => {
       notice = Toast.info({
@@ -463,12 +487,16 @@ export function useDirectoryUpload({
     uploadScope.activeSessions.add(closeNotice);
     let candidates: UploadCandidateFile[];
     try {
-      candidates = await stageExternalBrowserResourceUploadCandidates(browserResourceDrop!);
+      candidates = await stageExternalBrowserResourceUploadCandidates(browserResourceDrop, isCurrent);
     } catch (error) {
-      if (currentUploadScope.current === uploadScope) {
-        runtimeLogger.warn('网页资源拖拽导入失败:', error);
-        const t = getTranslator(getCurrentAppLanguage());
-        Toast.error(localizeApiError(error, t, t('upload.feedback.resourcesFailed')));
+      if (isCurrent()) {
+        if (browserResourceDrop.publicImage) {
+          Toast.error(describePublicImageError(error));
+        } else {
+          const t = getTranslator(getCurrentAppLanguage());
+          runtimeLogger.warn('网页资源拖拽导入失败:', error);
+          Toast.error(localizeApiError(error, t, t('upload.feedback.resourcesFailed')));
+        }
       }
       return;
     } finally {
@@ -476,12 +504,12 @@ export function useDirectoryUpload({
       closeNotice();
     }
     if (!candidates.length) {
-      if (currentUploadScope.current === uploadScope) {
+      if (isCurrent()) {
         Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.noResources'));
       }
       return;
     }
-    void openUploadModal(targetNode, candidates, 'auto_rename');
+    void openUploadModal(targetNode, candidates, 'auto_rename', owner);
   }, [openUploadModal, toUploadModalTargetNode, uploadScope]);
 
   const handlePickUploadFromDesktop = useCallback(async (mode: 'file' | 'folder', node: any | null) => {

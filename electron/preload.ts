@@ -101,6 +101,7 @@ import {
 } from '../src/shared/workspace-tab-window'
 
 import { FILE_TRANSFER, type TransferEvent } from '../src/shared/workspace-file-transfer'
+import { COLLECTOR_IPC, type CollectorDispatch } from '../src/shared/chrome-collector'
 import { isSystemMemoryLow, privateMemoryBytes } from './system-memory'
 
 // Electron 的 API 接受任意对象。按 Window 声明校验每个桥的注册名和实现。
@@ -108,6 +109,18 @@ type BridgeName = Extract<keyof Window, `electron${string}` | 'ipcRenderer'>
 const contextBridge: {
   exposeInMainWorld<Name extends BridgeName>(name: Name, api: NonNullable<Window[Name]>): void
 } = electronContextBridge
+
+contextBridge.exposeInMainWorld('electronChromeCollector', {
+  bind: owner => ipcRenderer.invoke(COLLECTOR_IPC.bind, owner),
+  onRequest: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, request: CollectorDispatch) => listener(request)
+    ipcRenderer.on(COLLECTOR_IPC.dispatch, receive)
+    return () => { ipcRenderer.off(COLLECTOR_IPC.dispatch, receive) }
+  },
+  reply: (id, result) => ipcRenderer.invoke(COLLECTOR_IPC.reply, id, result),
+  stageDroppedImage: (source, readId) => ipcRenderer.invoke(COLLECTOR_IPC.stage, source, readId),
+  cancelRead: id => ipcRenderer.invoke(COLLECTOR_IPC.cancel, id),
+})
 
 contextBridge.exposeInMainWorld('electronWorkspaceFileTransfer', {
   rail: value => ipcRenderer.send(FILE_TRANSFER + ':rail', value),

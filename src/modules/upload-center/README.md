@@ -56,6 +56,7 @@
 - `UploadTaskInput.conflictPolicy` 由调用方按上传来源提供，执行器在提交时透传给后端，失败重试沿用原任务参数。浏览器下载入库使用 `auto_rename`。
 - 媒体处理成品入库时，上传会话用 `strictParent` 锁定选定目录，目录失效时返回错误。同一目录内的同名成品由服务端在创建节点的事务中自动追加序号。
 - 浏览器下载列表持有暂存文件或捕捉任务以及重试入口，通过 `retryInUploadCenter: false` 告知上传中心该批次由调用方处理重试。两处界面显示同一笔上传的进度。下载列表只有拿到有效节点回执才显示「已存入资料库」。
+- [Chrome 图片收集](../../../docs/chrome-image-collector.md)通过 `UploadTaskInput.clientOperationId` 和 `verifyDestination` 把原操作号与目标核验要求传给直传执行器。保存使用 `strictParent` 和 `auto_rename`，上传中心禁止重试。结果不明时，收集队列可用原操作号、上传 ID、对象键和大小核对，临时图片在本次尝试结束后释放。核对成功只刷新原目录及侧栏结果，已结束的上传尝试记录不追改。
 - 若未来支持断点续传，可新增 `sessionId/chunkIndex` 字段，但不破坏当前事件模型。
 - `UploadTaskEvent.PROGRESS` 的数据来源对 UI 透明：本地文件由 Electron 主进程推送每片字节进度，浏览器流通过分片回执累计，事件契约不变。
 ## 提交阶段回调

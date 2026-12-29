@@ -23,7 +23,7 @@
   "files.menu.builtInType": "内置类型",
   "files.menu.archiveMode": "归档模式",
   "files.menu.disableArchive": "关闭归档",
-  "files.menu.enableArchive": "开启归档...",
+  "files.menu.enableArchive": "开启归档",
   "files.menu.modeOff": "关闭",
   "files.menu.modeOn": "开启",
   "files.menu.batchSetType": "批量设置内置类型",

@@ -28,6 +28,7 @@ declare namespace NodeJS {
 
 // Used in Renderer process, expose in `preload.ts`
 interface Window {
+  electronChromeCollector?: import('../src/shared/chrome-collector').ChromeCollectorBridge;
   electronWorkspaceFileTransfer?: import('../src/shared/workspace-file-transfer').WorkspaceFileTransferBridge;
   electronWorkspaceTabWindows?: import('../src/shared/workspace-tab-window').WorkspaceTabWindowBridge;
   electronLibraryAccess?: import('../src/shared/library-access-lock').LibraryAccessLockBridge;

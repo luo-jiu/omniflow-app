@@ -10,6 +10,7 @@ import SyncedUserPreferencesProvider from '@/features/user/preferences/SyncedUse
 import FloatingMiniVideoPlayer from '@/features/file-viewer/components/floating-mini-video-player';
 import { getRetainedToolWorkspaces, subscribeToolWorkspaces } from '@/features/tool-workspace/retained-workspace-store';
 import AgentLibraryRunLifecycle from '@/features/library-workspace/AgentLibraryRunLifecycle';
+import ChromeCollector from '@/features/chrome-collector/ChromeCollector';
 import { isRuntimeLogEnabled, runtimeLogger } from '@/utils/runtimeLogger';
 import { I18nProvider } from '@/shared/i18n/react';
 import { SemiI18nProvider } from '@/shared/i18n/SemiI18nProvider';
@@ -85,6 +86,7 @@ function App() {
       <SemiI18nProvider>
         <ThemeProvider>
           <AuthProvider>
+            <ChromeCollector />
             <AgentLibraryRunLifecycle />
             <SyncedUserPreferencesProvider>
               <UserPreferencesBootstrap />

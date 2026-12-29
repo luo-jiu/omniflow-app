@@ -364,9 +364,10 @@ Text dirty draft 属于用户数据，不跟随普通 tab 关闭、资料库释�
 目录树对外部拖拽上传采用“来源分类、精确命中和复用上传中心”的策略：
 
 - 本地文件和文件夹可通过 `DataTransfer.files` 一起拖入同一目标目录。可信主窗口的 preload 通过 `webUtils.getPathForFile` 取得拖入项目的本机路径，主进程复用「上传文件夹」的遍历逻辑。每个文件使用叶子文件名和包含拖入根目录名的相对路径，整批共用一次上传确认。确认后按文件的相对路径建目录，空目录不会单独创建。
-- 普通外部浏览器资源从标准 `text/html`、`text/uri-list` 和 `text/plain` 中识别图片、媒体、下载链接及常见文件后缀。
+- 普通外部浏览器资源从标准 `text/html`、`text/uri-list` 和 `text/plain` 中识别图片、媒体、下载链接及常见文件后缀。单个图片类文件由 preload 确认没有磁盘路径且同次拖入有明确图片来源时，也可走[公开图片读取](chrome-image-collector.md#直接拖到桌面端)。多文件、路径读取异常、权限拒绝和取消不触发这种回退。
+- 无内置浏览器标识的单张 HTTP(S) 图片先按完整地址查找当前工作区活动标签的有效拖放记录。只有明确未命中才独立匿名读取 PNG、JPEG、GIF 或 WebP，单张上限 25 MiB。此路径不继承浏览器 Cookie。带链接图片优先使用图片本身。读取成功后仍要确认上传。
 - 内置浏览器来源：页面在 `dragstart` capture 阶段记录 30 秒短生命周期来源会话，并通过自定义 DataTransfer 类型携带 session id；跨 `WebContentsView` 时自定义类型丢失，main 仍可按当前活动 tab 的最新来源会话恢复。
-- 下载与暂存：HTTP(S) 资源由 Electron main 使用 embedded browser partition 的 `session.fetch` 流式写入临时导入目录，继承 Cookie，并补充页面 Referer；响应文件名优先采用 `Content-Disposition`，其次采用页面建议名和 URL 文件名。
+- 内置浏览器和原有的其他资源拖入流程沿用 embedded browser partition 的 `session.fetch` 流式写入临时导入目录，继承 Cookie 并补充页面 Referer。响应文件名优先采用 `Content-Disposition`，其次采用页面建议名和 URL 文件名。
 - 页内资源：`blob:` 回到原 tab 的 frame 中读取，`data:` 在 main 解码；两者单文件上限 32MB。普通 HTTP(S) 单文件上限 512MB，一次拖拽总上限 1GB，暂存失败会整体清理。
 - 普通网页链接：没有 `download`、没有已知文件后缀且不是图片或媒体来源时，不进入文件上传语义。
 - 命中回溯：当鼠标位于文件节点（非目录）时，仍允许把落点解析为最近可用父目录，以保持上传便利性。
