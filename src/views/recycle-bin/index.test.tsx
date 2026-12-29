@@ -1,6 +1,7 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 import { RecycleBinPreview } from '@/features/file-explorer/components/RecycleBinPreview';
 import Workspace from '@/features/system-workspace/views/recycle-bin';
 import { LibraryAccessGate } from '@/router/library-access-gate';
@@ -12,6 +13,10 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(), overview: vi.fn(), confirm: vi.fn(), remove: vi.fn(), clear: vi.fn(), dirty: vi.fn(),
   error: vi.fn(), warning: vi.fn(), success: vi.fn(), restore: vi.fn(),
   account: 'user:7' as string | null, status: vi.fn(), onRelock: vi.fn(),
+}));
+vi.mock('react-dom', async importOriginal => ({
+  ...await importOriginal<typeof import('react-dom')>(),
+  createPortal: (children: React.ReactNode, host: Element) => <div data-portal-host={host}>{children}</div>,
 }));
 vi.mock('react-router-dom', () => ({
   useParams: () => ({ id: '3' }), useNavigate: () => vi.fn(), useNavigationType: () => 'POP',
@@ -45,6 +50,45 @@ afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); mocks.account = 'us
 function button(root: TestRenderer.ReactTestInstance, name: string) {
   return root.find(node => node.type === 'button' && node.props['aria-label'] === name);
 }
+
+it('projects just the count and icon actions into the active window and keeps refresh last', async () => {
+  const main = {} as HTMLDivElement;
+  const secondary = {} as HTMLDivElement;
+  mocks.list.mockResolvedValueOnce([{ id: 8, libraryId: 4, type: 'file', name: 'a.txt', deletedAt: '' }])
+    .mockResolvedValueOnce([]);
+  const render = (host: HTMLDivElement | null, visible = true) => (
+    <LibraryWorkspaceControlsContext.Provider value={{ archiveViewToolbarHost: host }}>
+      <WorkspaceVisibilityContext.Provider value={visible}>
+        <Workspace currentView="recycle-bin" libraryId={4} onClose={vi.fn()} onOpenLegacyRoute={vi.fn()} onOpenView={vi.fn()} />
+      </WorkspaceVisibilityContext.Provider>
+    </LibraryWorkspaceControlsContext.Provider>
+  );
+  let ui!: TestRenderer.ReactTestRenderer;
+  await act(async () => { ui = TestRenderer.create(render(main)); });
+  try {
+    const controls = ui.root.findByProps({ 'data-portal-host': main });
+    expect(controls.find(node => node.type === 'span' && node.props.role === 'status').children).toEqual(['共 1 项']);
+    const actions = controls.findAllByType('button');
+    expect(actions.map(node => node.props['aria-label'])).toEqual(['清空回收站', '刷新']);
+    for (const action of actions) {
+      expect(action.props.title).toBe(action.props['aria-label']);
+      expect(action.findAllByType('svg')).toHaveLength(1);
+      expect(action.children).toHaveLength(1);
+    }
+    expect(ui.root.findAllByType('h2')).toHaveLength(0);
+    act(() => ui.update(render(null)));
+    expect(ui.root.findAllByProps({ title: '刷新' })).toHaveLength(0);
+    act(() => ui.update(render(main, false)));
+    expect(ui.root.findAllByProps({ title: '清空回收站' })).toHaveLength(0);
+    act(() => ui.update(render(secondary)));
+    const moved = ui.root.findByProps({ 'data-portal-host': secondary });
+    await act(async () => button(moved, '刷新').props.onClick());
+    expect(button(moved, '清空回收站').props.disabled).toBe(true);
+    expect(mocks.list.mock.calls).toEqual([[4], [4]]);
+  } finally {
+    act(() => ui.unmount());
+  }
+});
 
 it('keeps both Trash lists, bucket summaries and confirmed changes scoped to their own entry', async () => {
   const item = { id: 8, type: 'dir', deletedDescendantCount: 2, deletedAt: '',
@@ -129,8 +173,11 @@ it('marks only matching unreachable buckets without blocking recovery, cleanup o
     expect(ui.root.findAll(node => node.type === 'div' && node.props['data-first-row'] === 'plain')).toHaveLength(1);
     expect(ui.root.findAll(node => node.type === 'span' && node.props['data-file-paper'] === '')).toHaveLength(3);
     expect(ui.root.findAllByType(RecycleBinPreview)).toHaveLength(0);
-    const preview = button(ui.root, 'Preview demo.mp4');
-    expect(preview.findAllByProps({ className: 'action-label' })).toHaveLength(0);
+    const preview = button(ui.root, 'demo.mp4');
+    expect(preview.findAllByProps({ 'data-file-paper': '' }).length).toBeGreaterThan(0);
+    const navigation = ui.root.findByType('nav');
+    expect(button(navigation, 'Empty Trash').props.disabled).toBe(false);
+    expect(button(navigation, 'Refresh').props.disabled).toBe(false);
     for (const action of ['Restore demo.mp4', 'Delete demo.mp4 permanently', 'Empty Trash']) {
       expect(button(ui.root, action).props.disabled).toBe(false);
     }
@@ -150,7 +197,7 @@ it('keeps the list usable when the bucket check fails and ignores late results a
   let ui!: TestRenderer.ReactTestRenderer;
   await act(async () => { ui = TestRenderer.create(<RecycleBin />); });
   try {
-    expect(button(ui.root, '预览 test.txt').props.disabled).toBe(false);
+    expect(button(ui.root, 'test.txt').props.disabled).toBe(false);
     await act(async () => button(ui.root, '刷新').props.onClick());
     await act(async () => resolve({ libraryId: 3, buckets: [{ provider: 'storage', bucket: 'archive', status: 'error' }] }));
     expect(ui.root.findByProps({ className: 'storage', role: 'cell' }).props.title).toContain('未核实');
@@ -172,7 +219,7 @@ it('uses the same full file name for preview and a cancellable permanent deletio
   try {
     expect(ui.root.findAllByProps({ className: 'name-text' })).toHaveLength(1);
     expect(ui.root.findByProps({ className: 'size' }).children).toEqual(['0 B']);
-    act(() => button(ui.root, '预览 report.DOCX').props.onClick());
+    act(() => button(ui.root, name).props.onClick());
     const preview = ui.root.findByType(RecycleBinPreview);
     expect(preview.props).toMatchObject({ item: file, libraryId: 3 });
     act(() => preview.props.onClose());
@@ -187,7 +234,7 @@ it('uses the same full file name for preview and a cancellable permanent deletio
   }
 });
 
-it('previews a file by name or action and drops the preview on close, hide and library changes', async () => {
+it('previews only from the file and drops the preview on close, hide and library changes', async () => {
   const file = { id: 8, type: 'file', name: 'sample', ext: 'txt', deletedAt: '', libraryId: 4 };
   const folder = { id: 9, type: 'dir', name: 'folder', deletedAt: '', libraryId: 4 };
   mocks.list.mockResolvedValueOnce([file, folder]).mockResolvedValueOnce([{ ...file, libraryId: 5 }]);
@@ -204,18 +251,20 @@ it('previews a file by name or action and drops the preview on close, hide and l
   try {
     expect(preview()).toHaveLength(0);
     expect(ui.root.findByProps({ title: 'folder' }).type).toBe('div');
-    expect(ui.root.findAllByProps({ title: 'Preview' })).toHaveLength(1);
+    expect(ui.root.findAllByProps({ title: 'Preview' })).toHaveLength(0);
+    expect(ui.root.findAllByProps({ 'aria-haspopup': 'dialog' })).toHaveLength(1);
+    expect(ui.root.findAllByProps({ className: 'actions', role: 'cell' })[0].findAllByType('button')).toHaveLength(2);
     act(() => ui.root.findByProps({ title: 'sample.txt' }).props.onClick());
     expect(preview()[0].props).toMatchObject({ item: file, libraryId: 4 });
     act(() => preview()[0].props.onClose());
     expect(preview()).toHaveLength(0);
-    act(() => button(ui.root, 'Preview sample.txt').props.onClick());
+    act(() => button(ui.root, 'sample.txt').props.onClick());
     expect(preview()[0].props).toMatchObject({ item: file, libraryId: 4 });
     act(() => ui.update(render(false)));
     expect(preview()).toHaveLength(0);
     act(() => ui.update(render(true)));
     expect(preview()).toHaveLength(0);
-    act(() => button(ui.root, 'Preview sample.txt').props.onClick());
+    act(() => button(ui.root, 'sample.txt').props.onClick());
     await act(async () => ui.update(render(true, 5)));
     expect(preview()).toHaveLength(0);
     expect(mocks.restore).not.toHaveBeenCalled();
@@ -250,18 +299,18 @@ it('withdraws files and previews after a failed refresh, an account change or lo
   let ui!: TestRenderer.ReactTestRenderer;
   await act(async () => { ui = TestRenderer.create(<RecycleBin />); });
   try {
-    act(() => button(ui.root, '预览 report.txt').props.onClick());
+    act(() => button(ui.root, 'report.txt').props.onClick());
     await act(async () => button(ui.root, '刷新').props.onClick());
     expect(ui.root.findAllByType(RecycleBinPreview)).toHaveLength(0);
     expect(ui.root.findAllByProps({ title: 'report.txt' })).toHaveLength(0);
     expect(button(ui.root, '清空回收站').props.disabled).toBe(true);
     await act(async () => button(ui.root, '刷新').props.onClick());
-    act(() => button(ui.root, '预览 report.txt').props.onClick());
+    act(() => button(ui.root, 'report.txt').props.onClick());
     mocks.account = 'user:8';
     await act(async () => ui.update(<RecycleBin />));
     expect(ui.root.findAllByType(RecycleBinPreview)).toHaveLength(0);
     expect(ui.root.findAllByProps({ title: 'report.txt' })).toHaveLength(0);
-    expect(button(ui.root, '预览 notes.txt')).toBeDefined();
+    expect(button(ui.root, 'notes.txt')).toBeDefined();
     mocks.account = null;
     await act(async () => ui.update(<RecycleBin />));
     expect(ui.root.findAllByProps({ role: 'table' })).toHaveLength(0);
@@ -285,7 +334,7 @@ it('rechecks a first-load 423 without refetching in a loop and drops the preview
     expect(mocks.list).toHaveBeenCalledOnce();
     expect(button(ui.root, '清空回收站').props.disabled).toBe(true);
     await act(async () => button(ui.root, '刷新').props.onClick());
-    act(() => button(ui.root, '预览 report.txt').props.onClick());
+    act(() => button(ui.root, 'report.txt').props.onClick());
     const relock = mocks.onRelock.mock.calls[0][0];
     act(() => relock([4]));
     expect(ui.root.findAllByType(RecycleBinPreview)).toHaveLength(1);

@@ -16,8 +16,11 @@ const Page = styled(OpaquePageContainer)`
   > * { -webkit-app-region: no-drag; }
 
   nav {
+    display: flex;
+    align-items: center;
     padding-inline: 10px;
     font-size: 13px;
+    > button { margin-inline-end: auto; }
   }
 `;
 
@@ -28,13 +31,15 @@ export default function RecycleBin() {
 
   return (
     <Page>
-      <nav>
-        <ThemeButton $variant="quiet" onClick={() => navigate(-1)}>
-          <OutlineIcon name="back" variant="rounded" inheritColor />
-          {t('trash.back')}
-        </ThemeButton>
-      </nav>
-      <RecycleBinPage libraryId={Number(id)} />
+      <RecycleBinPage libraryId={Number(id)} renderToolbar={controls => (
+        <nav>
+          <ThemeButton $variant="quiet" onClick={() => navigate(-1)}>
+            <OutlineIcon name="back" variant="rounded" inheritColor />
+            {t('trash.back')}
+          </ThemeButton>
+          {controls}
+        </nav>
+      )} />
     </Page>
   );
 }

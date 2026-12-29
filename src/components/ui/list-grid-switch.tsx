@@ -16,7 +16,7 @@ export function ListGridSwitch({ label, mode, onChange, disabled }: ListGridSwit
   const listLabel = t('common.view.list');
   const gridLabel = t('common.view.compactGrid');
   return (
-    <WorkspaceViewModeGroup as="span" role="group" aria-label={label}>
+    <WorkspaceViewModeGroup as="span" role="group" aria-label={label} data-list-grid-switch="">
       <WorkspaceViewModeButton title={gridLabel} aria-label={gridLabel} aria-pressed={mode === 'grid'}
         disabled={disabled} onClick={() => onChange('grid')}>
         <OutlineIcon name="archive-compact" variant="rounded" inheritColor />

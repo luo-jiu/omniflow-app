@@ -2,6 +2,15 @@ import styled from 'styled-components';
 import { SegmentedControl } from './segmented-control';
 import { WORKSPACE_TOOLBAR_BUTTON_SIZE } from './workspace-toolbar-styles';
 
+export const WorkspaceToolbarCount = styled.span`
+  user-select: none;
+  margin-inline-end: 8px;
+  color: var(--app-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+`;
+
 export const WorkspaceViewModeGroup = styled(SegmentedControl).attrs({ 'data-segmented-control': 'icon' })``;
 
 export const WorkspaceViewModeButton = styled.button.attrs({ type: 'button' })`

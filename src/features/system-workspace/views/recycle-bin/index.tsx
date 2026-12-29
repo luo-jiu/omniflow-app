@@ -1,9 +1,11 @@
 import { Popover } from '@douyinfe/semi-ui';
-import { useContext, useEffect, useState, type FC } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { RecordsArt } from '@/components/ui/records-page';
-import { ThemeButton } from '@/components/ui/theme-foundation';
+import { WorkspaceToolbarCount, WorkspaceViewModeButton, WorkspaceViewModeGroup } from '@/components/ui/workspace-view-mode-controls';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import { RecycleBinPreview } from '@/features/file-explorer/components/RecycleBinPreview';
 import { useRecycleBin } from '@/features/file-explorer/hooks/useRecycleBin';
 import type { RecycleBinItem } from '@/features/file-explorer/services/file.api';
@@ -18,7 +20,12 @@ import type { LibraryOverview } from '@/features/resource-monitor/services/resou
 import { useI18n } from '@/shared/i18n/react';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import type { SystemWorkspaceViewProps } from '../../types';
-import { StorageDetails, TrashPanel } from './style';
+import { ClearButton, StorageDetails, TrashPanel } from './style';
+
+type RecycleBinPageProps = {
+  libraryId: number;
+  renderToolbar: (controls: ReactNode) => ReactNode;
+};
 
 type RowProps = {
   item: RecycleBinItem;
@@ -63,20 +70,23 @@ function TrashRow({ item, loading, buckets, onPreview, onRestore, onDelete }: Ro
   const kind = getNodeTypeLabel(item, t);
   const deletedAt = formatDeletedAt(locale, item.deletedAt);
   const size = file ? formatBytes(locale, item.fileSize) : t('trash.contents', { count: item.deletedDescendantCount ?? 0 });
+  const label = <>
+    <PreviewSlot aria-hidden="true">
+      {file ? <FileGridPaper name={name} /> : getFileLabelFolderArtwork()}
+    </PreviewSlot>
+    <span className="basename">{item.name}</span>{name.slice(item.name.length)}
+  </>;
 
   return (
     <div className="row item-row" role="row">
       <div className="name" role="cell" title={[kind, size, deletedAt].join(' · ')}>
-        <PreviewSlot aria-hidden="true">
-          {file ? <FileGridPaper name={name} /> : getFileLabelFolderArtwork()}
-        </PreviewSlot>
         {file ? (
           <button type="button" className="name-text" title={name} aria-label={name} aria-haspopup="dialog"
-            disabled={loading} onClick={onPreview}>
-            <span>{item.name}</span>{name.slice(item.name.length)}
+            aria-description={t('trash.preview.open')} disabled={loading} onClick={onPreview}>
+            {label}
           </button>
         ) : (
-          <div className="name-text" title={name}><span>{name}</span></div>
+          <div className="name-text" title={name}>{label}</div>
         )}
       </div>
       <div className="size" role="cell" title={size}>{size}</div>
@@ -84,12 +94,6 @@ function TrashRow({ item, loading, buckets, onPreview, onRestore, onDelete }: Ro
       <StorageCell item={item} buckets={buckets} />
       <div className="time" role="cell" title={deletedAt}>{deletedAt}</div>
       <div className="actions" role="cell">
-        {file && (
-          <button type="button" className="icon-button" disabled={loading} onClick={onPreview}
-            title={t('trash.preview.open')} aria-label={t('trash.previewItem', { name })} aria-haspopup="dialog">
-            <OutlineIcon name="eye" variant="rounded" inheritColor />
-          </button>
-        )}
         <button type="button" className="icon-button" title={t('trash.restore')} aria-label={t('trash.restoreItem', { name })}
           disabled={loading} onClick={onRestore}>
           <OutlineIcon name="restore" variant="rounded" inheritColor />
@@ -104,7 +108,7 @@ function TrashRow({ item, loading, buckets, onPreview, onRestore, onDelete }: Ro
   );
 }
 
-function TrashRecords({ libraryId }: { libraryId: number }) {
+function TrashRecords({ libraryId, renderToolbar }: RecycleBinPageProps) {
   const { t } = useI18n();
   const visible = useContext(WorkspaceVisibilityContext);
   const {
@@ -124,22 +128,20 @@ function TrashRecords({ libraryId }: { libraryId: number }) {
   const showCount = validLibraryId && !loadFailed && (!loading || items.length > 0);
 
   return (
-    <TrashPanel>
-      <header className="trash-tools">
-        <h2>{t('trash.title')}</h2>
-        <span className="summary" role="status">{showCount && t('trash.summary', { count: items.length })}</span>
-        <ThemeButton $variant="quiet" aria-label={t('trash.refresh')} title={t('trash.refresh')}
-          disabled={!validLibraryId || loading} onClick={() => void loadItems()}>
-          <OutlineIcon name={loading ? 'loading' : 'refresh'} inheritColor />
-          <span className="action-label">{t('trash.refresh')}</span>
-        </ThemeButton>
-        <span className="divider" aria-hidden="true" />
-        <ThemeButton $variant="quiet" className="danger" aria-label={t('trash.clear')} title={t('trash.clear')}
-          disabled={items.length === 0 || loading} onClick={() => void handleClearRecycleBin()}>
-          <OutlineIcon name="trash-stack" variant="rounded" inheritColor />
-          <span className="action-label">{t('trash.clear')}</span>
-        </ThemeButton>
-      </header>
+    <TrashPanel aria-label={t('trash.title')}>
+      {visible && renderToolbar(<>
+        {showCount && <WorkspaceToolbarCount role="status">{t('trash.summary', { count: items.length })}</WorkspaceToolbarCount>}
+        <WorkspaceViewModeGroup role="group" aria-label={t('trash.title')}>
+          <ClearButton aria-label={t('trash.clear')} title={t('trash.clear')}
+            disabled={items.length === 0 || loading} onClick={() => void handleClearRecycleBin()}>
+            <OutlineIcon name="trash-stack" variant="rounded" inheritColor />
+          </ClearButton>
+          <WorkspaceViewModeButton aria-label={t('trash.refresh')} title={t('trash.refresh')}
+            disabled={!validLibraryId || loading} onClick={() => void loadItems()}>
+            <OutlineIcon name={loading ? 'loading' : 'refresh'} inheritColor />
+          </WorkspaceViewModeButton>
+        </WorkspaceViewModeGroup>
+      </>)}
 
       <div className="trash-list" data-workspace-scroll role="table" aria-label={t('trash.records')} aria-busy={loading}>
         <div className="row header-row" role="row">
@@ -167,11 +169,13 @@ function TrashRecords({ libraryId }: { libraryId: number }) {
   );
 }
 
-export function RecycleBinPage({ libraryId }: { libraryId: number }) {
+export function RecycleBinPage({ libraryId, renderToolbar }: RecycleBinPageProps) {
   const accountScope = useViewerAccountScope();
-  if (!accountScope) return null;
-  return <TrashRecords key={`${accountScope}:${libraryId}`} libraryId={libraryId} />;
+  if (!accountScope) return renderToolbar(null);
+  return <TrashRecords key={`${accountScope}:${libraryId}`} libraryId={libraryId} renderToolbar={renderToolbar} />;
 }
 
-const RecycleBinWorkspace: FC<SystemWorkspaceViewProps> = RecycleBinPage;
-export default RecycleBinWorkspace;
+export default function RecycleBinWorkspace({ libraryId }: SystemWorkspaceViewProps) {
+  const { archiveViewToolbarHost: toolbar } = useLibraryWorkspaceControls();
+  return <RecycleBinPage libraryId={libraryId} renderToolbar={controls => toolbar && createPortal(controls, toolbar)} />;
+}

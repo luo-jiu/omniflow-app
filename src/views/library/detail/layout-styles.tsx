@@ -759,6 +759,21 @@ export const ContentToolbar = styled.div`
     min-width: 0;
 
     ${WorkspaceViewModeGroup} { padding: 2px; }
+    @media (forced-colors: none) {
+      ${WorkspaceViewModeGroup}[data-list-grid-switch] {
+        background: transparent;
+        box-shadow: none;
+
+        > button[aria-pressed='true'] {
+          background-color: transparent;
+          &:enabled {
+            color: var(--workspace-nav-accent);
+            &:hover { background-color: var(--app-hover-bg); }
+            &:active { background-color: var(--app-active-bg); }
+          }
+        }
+      }
+    }
     &:empty { display: none; }
     &:not(:empty):not(:last-child)::after {
       content: '';

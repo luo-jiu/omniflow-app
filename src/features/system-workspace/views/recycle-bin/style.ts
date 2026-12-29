@@ -1,9 +1,16 @@
 import styled from 'styled-components';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
+import { WorkspaceViewModeButton } from '@/components/ui/workspace-view-mode-controls';
 import { fileResultsHeaderStyles, fileResultsScrollStyles } from '@/features/file-labels/components/file-results.styles';
 
+export const ClearButton = styled(WorkspaceViewModeButton)`
+  &&:not(:disabled) { color: var(--app-danger-text); }
+  &&:hover:not(:disabled) { background: var(--app-danger-bg); }
+`;
+
 export const TrashPanel = styled.section`
+  --actions-width: 69px;
   container: trash / inline-size;
   display: flex;
   flex: 1;
@@ -16,25 +23,12 @@ export const TrashPanel = styled.section`
   font-variant-numeric: tabular-nums;
   user-select: none;
 
-  .trash-tools,
   .actions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 4px;
   }
-  .trash-tools {
-    flex: none;
-    padding: 4px 12px 2px 18px;
-    white-space: nowrap;
-  }
-  h2 { margin: 0; font-size: 16px; font-weight: 600; }
-  .summary {
-    margin-inline: 6px auto;
-    color: var(--app-text-secondary);
-    font-size: 12px;
-  }
-  .trash-tools button { min-height: 30px; font-size: 13px; }
   .divider {
     flex: none;
     width: 1px;
@@ -44,13 +38,12 @@ export const TrashPanel = styled.section`
   }
   .trash-list { ${fileResultsScrollStyles} }
   .trash-surface {
-    /* Leave a full button target for the three row actions. */
     --striped-list-row-height: 28px;
   }
   .row {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 104px minmax(96px, 11%) minmax(138px, 17%) 166px 101px;
+    grid-template-columns: minmax(0, 1fr) 104px minmax(96px, 11%) minmax(138px, 17%) 166px var(--actions-width);
     align-items: center;
     column-gap: 16px;
     padding-inline: 8px;
@@ -74,7 +67,7 @@ export const TrashPanel = styled.section`
     gap: 4px;
     min-width: 0;
   }
-  .name > :first-child { flex: none; width: 22px; }
+  .name-text > :first-child { flex: none; width: 22px; margin-inline-end: 4px; }
   .file-label-folder-artwork { translate: 0 -6.5%; }
   .name-text,
   .storage-more {
@@ -90,12 +83,13 @@ export const TrashPanel = styled.section`
     min-width: 0;
     align-items: center;
     min-height: 22px;
+    border-radius: var(--app-radius-small);
+    overflow: hidden;
     font-size: 13px;
     color: var(--app-text);
-    overflow: hidden;
   }
   button.name-text:not(:disabled), .storage-more { cursor: pointer; }
-  .name-text span, .bucket-name, .time, .type, .size, .summary {
+  .basename, .bucket-name, .time, .type, .size {
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -131,25 +125,24 @@ export const TrashPanel = styled.section`
   .records-art { width: min(200px, 60%); max-height: 60%; align-self: end; color: var(--app-accent); }
 
   @container trash (width < 850px) {
-    .row { grid-template-columns: minmax(0, 1fr) 86px minmax(96px, 20%) 164px 101px; column-gap: 10px; }
+    .row { grid-template-columns: minmax(0, 1fr) 86px minmax(96px, 20%) 164px var(--actions-width); column-gap: 10px; }
     .type { display: none; }
   }
   @container trash (width < 685px) {
-    .row { grid-template-columns: minmax(0, 1fr) minmax(90px, 23%) 164px 101px; }
+    .row { grid-template-columns: minmax(0, 1fr) minmax(90px, 23%) 164px var(--actions-width); }
     .size, .size-column { display: none; }
   }
   @container trash (width < 560px) {
-    .row { grid-template-columns: minmax(0, 1fr) 28% 101px; column-gap: 6px; }
+    .row { grid-template-columns: minmax(0, 1fr) 28% var(--actions-width); column-gap: 6px; }
     .time { display: none; }
   }
   @container trash (width < 410px) {
-    .trash-tools .action-label { display: none; }
-    .row { padding-inline: 2px; grid-template-columns: minmax(0, 1fr) 30% 85px; }
+    .row { --actions-width: 57px; padding-inline: 2px; grid-template-columns: minmax(0, 1fr) 30% var(--actions-width); }
     .actions { gap: 0; }
     .actions .divider { margin: 0; }
   }
   @container trash (width < 300px) {
-    .row { grid-template-columns: minmax(0, 1fr) 85px; }
+    .row { grid-template-columns: minmax(0, 1fr) var(--actions-width); }
     .storage { display: none; }
   }
 `;

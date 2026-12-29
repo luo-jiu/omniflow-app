@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import ExcelJS from 'exceljs';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CompactModal } from '@/components/ui/compact-modal';
 import { API_CONFIG } from '@/config/api';
@@ -28,6 +28,10 @@ const modal = (file: RecycleBinItem, locale: 'zh-CN' | 'en-US' = 'zh-CN', librar
   <I18nProvider locale={locale}><RecycleBinPreview item={file} libraryId={libraryId} onClose={close} /></I18nProvider>;
 const request = (file: Partial<RecycleBinItem>) =>
   readRecycleBinPreview({ ...item, ...file }, item.libraryId, new AbortController().signal);
+function visibleText(node: ReactTestInstance): string[] {
+  return node.children.flatMap(child => typeof child === 'string' ? [child] : visibleText(child));
+}
+
 function body(value: string | Buffer) {
   const bytes = typeof value === 'string' ? Buffer.from(value) : value;
   return { status: 200, receivedBytes: bytes.length, base64: bytes.toString('base64'), truncated: false };
@@ -64,9 +68,10 @@ it('uses only the protected Trash endpoint and renders a read-only code prefix w
   expect(ui.root.findAllByType('img')).toHaveLength(0);
   expect(ui.root.findByType('pre').children).toEqual([source]);
   expect(ui.root.findByType('pre').props['aria-label']).toBe('notes.html');
-  expect(ui.root.findByType('p').children.join('')).toContain('仅显示前');
+  expect(visibleText(dialog)).toEqual(['notes.html', source]);
+  expect(ui.root.findByType('pre').props['aria-description']).toContain('仅显示前');
   act(() => ui.update(modal(file, 'en-US')));
-  expect(ui.root.findByType('p').children.join('')).toContain('Showing only the first');
+  expect(ui.root.findByType('pre').props['aria-description']).toContain('Showing only the first');
   expect(mocks.ipcRequest).toHaveBeenCalledOnce();
   act(() => dialog.props.onCancel());
   expect(close).toHaveBeenCalledOnce();
@@ -97,11 +102,12 @@ it('rejects off-site and non-content URLs, binary text, bad byte ranges and clip
   expect((await request({ ext: 'png' })).kind).toBe('large');
 });
 
-it('keeps file details visible when access expires and never displays the failed request or storage key', async () => {
+it('shows only the filename and a short status when access expires, without exposing the request or storage key', async () => {
   mocks.ipcRequest.mockRejectedValueOnce(new Error(link));
   await act(async () => { ui = create(modal({ ...item, storageKey: 'hidden/object' }, 'en-US')); });
   expect(ui.root.findByProps({ title: 'notes.txt' })).toBeDefined();
-  expect(ui.root.findByProps({ role: 'status' }).children.join('')).toContain('Can’t load this preview');
+  expect(ui.root.findByProps({ role: 'status' }).children.join('')).toBe('Can’t load this preview.');
+  expect(visibleText(ui.root)).toEqual(['notes.txt', 'Can’t load this preview.']);
   expect(JSON.stringify(ui.toJSON())).not.toMatch(/token=|hidden\/object/);
   expect(mocks.fetchBinary).not.toHaveBeenCalled();
 });
@@ -117,7 +123,8 @@ it('keeps playlist references inert and shows a PDF as only the first rendered p
   });
   expect(mocks.renderPdfFirstPage).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(AbortSignal), 'preview');
   expect(image.src).toBe('data:image/png;base64,AA==');
-  expect(ui.root.findByType('p').children.join('')).toContain('PDF');
+  expect(visibleText(ui.root)).toEqual(['notes.pdf']);
+  expect(ui.root.findByType('img').props['aria-description']).toContain('PDF');
 });
 
 it('uses the sheet worker to show only bounded visible cells and literal CSV fields', async () => {
@@ -161,13 +168,14 @@ it('uses the sheet worker to show only bounded visible cells and literal CSV fie
   expect(table.findByProps({ title: '=A1+1' })).toBeDefined();
   expect(table.findByProps({ title: '中'.repeat(256) })).toBeDefined();
   expect(JSON.stringify(ui.toJSON())).not.toMatch(/hidden row|hidden column|out of range|another sheet/);
-  expect(ui.root.findByType('p').children.join('')).toContain('第一张可见工作表');
+  expect(visibleText(ui.root)).toEqual(['notes.xlsx', ...visibleText(table)]);
+  expect(table.props['aria-description']).toContain('第一张可见工作表');
   await act(async () => { ui.update(modal({ ...item, id: 32, ext: 'CSV', mimeType: 'text/plain' }, 'en-US')); });
   await act(async () => { await pending; });
   const fields = ui.root.findByType('table').findAllByType('span').map(cell => cell.props.title);
   expect(fields).toEqual(['编号', '说明', '备注', '001', '中文, "引号"\n第二行', '=A2+1', '002', '普通值', '<img src=/remote>']);
   expect(ui.root.findAllByType('img')).toHaveLength(0);
-  expect(ui.root.findByType('p').children.join('')).toContain('30 rows and 8 columns');
+  expect(ui.root.findByType('table').props['aria-description']).toContain('30 rows and 8 columns');
   expect(terminate).toHaveBeenCalledTimes(2);
 });
 

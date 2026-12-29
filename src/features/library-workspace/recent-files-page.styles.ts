@@ -15,15 +15,6 @@ export const RecentFrame = styled.section`
   &[hidden] { display: none; }
 `;
 
-export const RecentCount = styled.span`
-  user-select: none;
-  margin-inline-end: 8px;
-  color: var(--app-text-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-`;
-
 export const RecentScroll = styled.div`
   ${fileResultsScrollStyles}
   &:has(> [data-recent-skeleton]) { padding-inline: 0; }

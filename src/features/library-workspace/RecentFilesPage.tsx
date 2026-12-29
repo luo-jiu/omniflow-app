@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ListGridSwitch } from '@/components/ui/list-grid-switch';
+import { WorkspaceToolbarCount } from '@/components/ui/workspace-view-mode-controls';
 import { useFileLabelGridZoom } from '@/features/file-labels/hooks/useFileLabelGridSize';
 import { useFileListPreviews } from '@/features/file-labels/hooks/useFileListPreviews';
 import { FileResults } from '@/features/file-labels/components/FileResults';
@@ -13,7 +14,7 @@ import { isMediaDirectoryType } from '@/shared/file-viewer-types';
 import { useI18n } from '@/shared/i18n/react';
 import { recentFilesViewKey, useRecentFilesLayout } from './recent-files-layout';
 import { RecentFilesSkeleton } from './RecentFilesSkeleton';
-import { RecentCount, RecentFeedback, RecentFrame, RecentScroll } from './recent-files-page.styles';
+import { RecentFeedback, RecentFrame, RecentScroll } from './recent-files-page.styles';
 
 interface RecentFilesPageProps {
   libraryId: number;
@@ -85,7 +86,7 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, retain
     <RecentFrame aria-label={t('recent.title')} hidden={!active}>
       {active && renderToolbar?.(<>
         {(entries.length > 0 || (!loading && !error)) && (
-          <RecentCount data-recent-count="">{t('recent.itemCount', { count: entries.length })}</RecentCount>
+          <WorkspaceToolbarCount data-recent-count="">{t('recent.itemCount', { count: entries.length })}</WorkspaceToolbarCount>
         )}
         <ListGridSwitch label={t('recent.displayMode')} mode={mode} onChange={next => {
           selection.clearSelection();
