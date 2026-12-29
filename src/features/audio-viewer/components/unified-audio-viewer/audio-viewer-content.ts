@@ -4,6 +4,8 @@ import {
 } from '@/features/file-viewer/utils/video-subtitle-sources';
 
 // Keeps entry-mode and companion-file discovery outside the player controller.
+import type { ActivitySummary } from '@/features/personal-activity/types';
+import { validMediaPosition } from '@/features/file-viewer/services/media-resume';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 
@@ -32,6 +34,20 @@ export interface AudioArchiveCard {
   coverUrl: string | null;
   subtitleCount: number;
   durationSeconds?: number | null;
+}
+
+// A song folder can keep its identity after its playable file changes. Keep the
+// work status, but never advertise a position the current track cannot resume.
+export function audioCardActivity(card: AudioArchiveCard, summary?: ActivitySummary): ActivitySummary | undefined {
+  if (!summary || summary.workId !== card.id) return;
+  const { anchor } = summary;
+  if (!anchor) return summary;
+  if (summary.itemId !== (card.mediaNodeId || card.id) || anchor.kind !== 'audio'
+    || anchor.seconds === undefined || !Number.isFinite(anchor.seconds) || anchor.seconds <= 0
+    || (card.durationSeconds && !validMediaPosition(anchor, card.durationSeconds))) {
+    return { ...summary, anchor: undefined };
+  }
+  return summary;
 }
 
 export interface SingleAudioFolderContent {

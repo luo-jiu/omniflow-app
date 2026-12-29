@@ -24,8 +24,6 @@ export interface AsmrPathItem {
 
 export interface AsmrViewMetaPayload {
   sn?: string;
-  tag?: string;
-  tagIds?: number[];
   coverNodeId?: number;
   [key: string]: unknown;
 }

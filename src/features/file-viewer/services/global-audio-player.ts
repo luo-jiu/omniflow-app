@@ -1,3 +1,5 @@
+import { discardMediaSession, MediaActivityRecorder, type MediaActivitySource } from './media-activity';
+import { loadMediaResume, validMediaPosition, waitForMediaDuration, type MediaPosition } from './media-resume';
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
@@ -12,6 +14,7 @@ import { GlobalAudioPlaybackRequestGate } from './global-audio-playback-request'
 import { MEDIA_COVER_LINK_MINUTES, resolveLibraryMediaCover } from './library-media-cover';
 
 export interface AudioTrackPresentation {
+  activity?: MediaActivitySource;
   artist?: string;
   album?: string;
   cardNodeId?: number;
@@ -55,9 +58,12 @@ interface AudioCoverRequest {
 const AUDIO_REGISTRY_ENTRY_ID = 'audio:active';
 
 export class GlobalAudioPlayer {
+  private readonly activity = new MediaActivityRecorder();
+  captureMediaSession = () => this.activity.captureForTransfer();
   private readonly audio: HTMLAudioElement;
   private readonly spectrumAnalyser: GlobalAudioSpectrumAnalyser;
   private readonly playbackRequestGate = new GlobalAudioPlaybackRequestGate();
+  private pendingPosition?: AbortController;
   private playbackAttemptRevision = 0;
   private listeners = new Set<StateListener>();
   private sourceUrl: string | null = null;
@@ -150,7 +156,7 @@ export class GlobalAudioPlayer {
   ): boolean {
     const playbackRequestId = options?.playbackRequestId;
     if (playbackRequestId === undefined) {
-      this.playbackRequestGate.begin();
+      this.beginPlaybackRequest();
     } else if (!this.playbackRequestGate.isCurrent(playbackRequestId)) {
       return false;
     }
@@ -163,7 +169,7 @@ export class GlobalAudioPlayer {
     const nextSourceNodeId = Number.isFinite(options?.sourceNodeId)
       ? Math.max(Math.floor(options?.sourceNodeId as number), 0) || null
       : null;
-    const sameSource = this.sourceUrl === url;
+    const sameSource = this.sourceUrl === url && this.sourceNodeId === nextSourceNodeId && this.libraryId === nextLibraryId;
     this.sourceUrl = url;
     this.sourceNodeId = nextSourceNodeId;
     if (!sameSource || trackName !== undefined) this.trackName = trackName ?? null;
@@ -172,6 +178,7 @@ export class GlobalAudioPlayer {
     this.tabId = nextTabId;
     this.libraryId = nextLibraryId;
     this.thumbnailUrl = nextThumbnailUrl;
+    this.activity.bind(this.audio, options?.activity, this.tabId, sameSource && this.hasStarted);
     this.applyPresentation(options ?? {});
     if (sameSource) {
       this.emitState();
@@ -187,11 +194,14 @@ export class GlobalAudioPlayer {
   }
 
   beginPlaybackRequest(): number {
+    this.pendingPosition?.abort();
     return this.playbackRequestGate.begin();
   }
 
   cancelPlaybackRequest(playbackRequestId: number): boolean {
-    return this.playbackRequestGate.cancel(playbackRequestId);
+    const cancelled = this.playbackRequestGate.cancel(playbackRequestId);
+    if (cancelled) this.pendingPosition?.abort();
+    return cancelled;
   }
 
   isPlaybackRequestCurrent(playbackRequestId: number): boolean {
@@ -200,6 +210,7 @@ export class GlobalAudioPlayer {
 
   // 关闭某个 tab 时由 FileViewerContext 调用：若当前播放归属于该 tab，整体释放。
   releaseForTab(tabId: string) {
+    discardMediaSession(tabId);
     if (this.tabId !== tabId) return;
     this.clear();
   }
@@ -238,7 +249,7 @@ export class GlobalAudioPlayer {
   }
 
   pause() {
-    this.playbackRequestGate.begin();
+    this.beginPlaybackRequest();
     this.audio.pause();
     this.emitState();
   }
@@ -251,8 +262,25 @@ export class GlobalAudioPlayer {
     }
   }
 
+  restorePosition = async (requestId: number, position: MediaPosition, paused = false): Promise<'located' | 'stale' | 'invalid'> => {
+    if (!this.isPlaybackRequestCurrent(requestId)) return 'stale';
+    this.pendingPosition?.abort();
+    const pending = new AbortController();
+    this.pendingPosition = pending;
+    // An explicit mark pauses within its own request. Calling pause() here
+    // would cancel that very request before the new file's metadata arrived.
+    if (paused) this.audio.pause();
+    const duration = await waitForMediaDuration(this.audio, pending.signal);
+    if (this.pendingPosition === pending) this.pendingPosition = undefined;
+    if (pending.signal.aborted || !this.isPlaybackRequestCurrent(requestId)) return 'stale';
+    if (!validMediaPosition(position, duration)) return 'invalid';
+    this.seekTo(position.seconds);
+    return 'located';
+  };
+
   seekTo(nextTime: number) {
     if (!Number.isFinite(nextTime)) return;
+    this.pendingPosition?.abort();
     this.audio.currentTime = Math.max(0, nextTime);
     this.emitState();
   }
@@ -270,7 +298,7 @@ export class GlobalAudioPlayer {
   }
 
   clear() {
-    this.playbackRequestGate.begin();
+    this.beginPlaybackRequest();
     this.sourceUrl = null;
     this.sourceRevision += 1;
     this.sourceNodeId = null;
@@ -281,6 +309,7 @@ export class GlobalAudioPlayer {
     this.libraryId = null;
     this.thumbnailUrl = null;
     this.hasStarted = false;
+    this.activity.release();
     this.applyPresentation({});
     // Release or hand off Now Playing before native teardown can report a pause.
     this.unregisterMedia();
@@ -439,6 +468,7 @@ export class GlobalAudioPlayer {
     thumbnailUrl: string | null, presentation: AudioTrackPresentation,
   ) {
     if (this.sourceNodeId !== sourceNodeId || !isGlobalAudioOwnedBy(this.getState(), owner)) return;
+    if (presentation.activity) this.activity.bind(this.audio, presentation.activity, this.tabId, this.hasStarted);
     if (this.trackName === trackName && this.thumbnailUrl === thumbnailUrl
       && this.presentation.album === presentation.album && this.presentation.artist === presentation.artist
       && this.presentation.coverNodeId === presentation.coverNodeId
@@ -464,7 +494,10 @@ export class GlobalAudioPlayer {
     if (!track || target === this.trackIndex) return;
     const requestId = this.beginPlaybackRequest();
     try {
-      const url = await getFileLink(track.nodeId, this.libraryId);
+      const [url, position] = await Promise.all([
+        getFileLink(track.nodeId, this.libraryId),
+        loadMediaResume(track.activity, this.ownerType === 'asmr' ? 'item' : 'work'),
+      ]);
       if (!url || !this.isPlaybackRequestCurrent(requestId)) return;
       const currentTrack = this.presentation.playlist?.tracks.find(item => item.nodeId === track.nodeId);
       if (!currentTrack) return;
@@ -478,10 +511,12 @@ export class GlobalAudioPlayer {
         artist: currentTrack.artist,
         album: currentTrack.album,
         cardNodeId: currentTrack.cardNodeId,
+        activity: currentTrack.activity,
         thumbnailUrl: currentTrack.thumbnailUrl,
         coverNodeId: currentTrack.coverNodeId,
         playbackRequestId: requestId,
       });
+      if (position && await this.restorePosition(requestId, position) === 'stale') return;
       await this.play(requestId);
     } catch (error) {
       if (this.isPlaybackRequestCurrent(requestId)) runtimeLogger.error('切换音轨失败:', error);

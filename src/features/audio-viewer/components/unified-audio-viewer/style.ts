@@ -39,7 +39,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   &[data-viewer-mode='archive'] .archive-main {
-    --song-columns: 34px 44px minmax(0, 1.4fr) 36px minmax(0, 0.8fr) 64px;
+    --song-columns: 34px 44px minmax(0, 1.4fr) 36px minmax(0, 0.8fr) clamp(92px, 20%, 200px) 64px;
   }
 
   .archive-header {
@@ -242,7 +242,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .song-header-duration {
-    justify-content: center;
+    justify-content: end;
   }
 
   .song-row {
@@ -278,6 +278,11 @@ export const UnifiedAudioViewerWrapper = styled.div`
     background: transparent;
     cursor: pointer;
     overflow: hidden;
+  }
+
+  &[data-viewer-mode='archive'] .song-cover-button .audio-cover.is-empty {
+    color: var(--app-text-muted);
+    background: var(--app-fill-subtle);
   }
 
   .cover-play {
@@ -362,8 +367,23 @@ export const UnifiedAudioViewerWrapper = styled.div`
     font-size: 12px;
   }
 
-  .song-duration {
+  .song-position, .song-position-narrow {
+    min-width: 0;
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     text-align: center;
+  }
+
+  .song-subtitle { display: flex; gap: 5px; align-items: center; min-width: 0; }
+  .song-position-narrow { display: none; }
+
+  .song-duration {
+    text-align: end;
     font-variant-numeric: tabular-nums;
   }
 
@@ -731,13 +751,23 @@ export const UnifiedAudioViewerWrapper = styled.div`
     }
 
     &[data-viewer-mode='archive'] .archive-main {
-      --song-columns: 28px 40px minmax(0, 1fr) 36px 54px;
+      --song-columns: 28px 40px minmax(0, 1fr) 36px 112px 54px;
     }
 
     .song-album,
     .song-header-album {
       display: none;
     }
+  }
+
+  @container audio-viewer (max-width: 470px) {
+    &[data-viewer-mode='archive'] .archive-main {
+      --song-columns: 22px 32px minmax(0, 1fr) 30px 54px;
+      --song-gap: 5px;
+    }
+    .song-position { display: none; }
+    .song-position-narrow { display: block; flex: none; max-width: 100%; }
+    .song-header-title { white-space: nowrap; overflow: hidden; }
   }
 
   @container audio-viewer (max-width: 460px) {

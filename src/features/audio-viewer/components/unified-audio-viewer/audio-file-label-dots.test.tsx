@@ -2,11 +2,14 @@ import type { ReactNode } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterAll, expect, it, vi } from 'vitest';
 import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
+import { I18nProvider } from '@/shared/i18n/react';
 import { AppearanceControlContext } from '@/features/appearance/appearance.context';
 import { defaultSelection } from '@/features/appearance/appearance-storage';
 import { normalizeBackdrop } from '@/shells/backdrop';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
+import { createFileLabelBadgeStore } from '@/features/file-labels/services/file-label-badge-store';
 import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
+import * as audioMetadata from '../../services/audio-metadata';
 import { AudioDockProgress } from './audio-dock-progress';
 import { AudioBackdrop, AudioLighting } from './audio-theme-styles';
 import { UnifiedAudioViewerWrapper } from './style';
@@ -15,6 +18,9 @@ import UnifiedAudioViewer from './index';
 const mocks = vi.hoisted(() => {
   vi.stubGlobal('Audio', class extends EventTarget {});
   return {
+    activities: new Map(),
+    getFileLink: vi.fn(async (id: number) => `https://test.invalid/${id}`),
+    getChildrenByNodeId: vi.fn(async () => [{ id: 22, name: '歌曲', ext: 'mp3', type: 'file' }]),
     fileLabels: vi.fn(),
     download: vi.fn(),
     openNativeMenu: vi.fn(),
@@ -23,6 +29,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('@/features/personal-activity/use-visible-activity', () => ({ useVisibleActivity: () => mocks.activities }));
 vi.mock('react-dom', async importOriginal => ({
   ...await importOriginal<typeof import('react-dom')>(),
   createPortal: (children: ReactNode, host: Element) => <div data-portal-host={host}>{children}</div>,
@@ -41,12 +48,12 @@ vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => mocks.session }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   fetchArchiveCardsPage: async () => ({
-    items: [{ id: 12, mediaNodeId: 22, name: '这是一首名称很长的归档歌曲', durationSeconds: 120 }],
+    items: [{ id: 12, mediaNodeId: 22, name: '这是一首名称很长的归档歌曲', mediaFileName: '林溪 - 这是一首名称很长的归档歌曲.wav', durationSeconds: 120 }],
     total: 1, offset: 0, hasMore: false,
   }),
-  getChildrenByNodeId: async () => [{ id: 22, name: '歌曲', ext: 'mp3', type: 'file' }],
+  getChildrenByNodeId: mocks.getChildrenByNodeId,
   fetchNodeDetailById: async (id: number) => ({ id, libraryId: 3, type: 'file', name: `track-${id}`, ext: 'mp3' }),
-  getFileLink: async (id: number) => `https://test.invalid/${id}`,
+  getFileLink: mocks.getFileLink,
 }));
 vi.mock('@douyinfe/semi-ui', () => ({
   Button: () => null, Popover: () => null, Spin: () => null, Toast: { success: vi.fn(), error: vi.fn() },
@@ -223,38 +230,89 @@ it('changes cover lighting independently of the immersive artwork host and prese
   }
 });
 
+it.each(['zh-CN', 'en-US'] as const)('shows only album metadata in %s cells and tooltips, even if it matches the folder', async locale => {
+  const render = (fileName?: string) => <I18nProvider locale={locale}>
+    <UnifiedAudioViewer accountScope={null} active contentRevision={null} folderNodeId={12} libraryId={3}
+      fileName={fileName} fileUrl="audio-archive://library/3/node/12" tabId="audio-album" />
+  </I18nProvider>;
+  const folder = locale === 'zh-CN' ? '音乐' : 'Music';
+  const metadata = vi.spyOn(audioMetadata, 'readAudioMetadata').mockResolvedValue({ album: folder });
+  let viewer!: TestRenderer.ReactTestRenderer;
+  try {
+    await act(async () => { viewer = TestRenderer.create(render()); });
+    const album = () => viewer.root.findByProps({ className: 'song-album' });
+    const label = locale === 'zh-CN' ? '音乐归档' : 'Music archive';
+    expect(viewer.root.findByProps({ role: 'list' }).props['aria-label']).toBe(label);
+    expect(album().children).toEqual([]);
+    expect(album().props.title).toBeUndefined();
+    for (const name of ['旅行随笔', folder]) {
+      await act(async () => { viewer.update(render(name)); });
+      expect(viewer.root.findByProps({ role: 'list' }).props['aria-label']).toBe(name);
+      expect(album().children).toEqual([]);
+      expect(album().props.title).toBeUndefined();
+    }
+    expect(metadata).not.toHaveBeenCalled();
+    const toggle = () => viewer.root.findByProps({ className: 'player-cover-trigger' }).props.onClick();
+    await act(async () => toggle());
+    await act(async () => toggle());
+    expect(album().children).toEqual([folder]);
+    expect(album().props.title).toBe(folder);
+    expect(viewer.root.findByProps({ className: 'song-title' }).props.title).toBe('这是一首名称很长的归档歌曲');
+  } finally {
+    act(() => viewer?.unmount());
+    metadata.mockRestore();
+  }
+});
+
 it('places file labels between name and album only for archive song rows', async () => {
+  const fileLabelBadges = { libraryId: 3, store: createFileLabelBadgeStore(3) };
+  const ensure = vi.spyOn(fileLabelBadges.store, 'ensure').mockImplementation(() => {});
   const render = (kind: 'archive' | 'folder', active = true) => (
-    <UnifiedAudioViewer
-      accountScope={null}
-      active={active}
-      contentRevision={null}
-      folderNodeId={12}
-      libraryId={3}
-      fileUrl={`audio-${kind}://library/3/node/12`}
-      tabId="audio-label-dots"
-    />
+    <LibraryWorkspaceControlsContext.Provider value={{ fileLabelBadges }}>
+      <UnifiedAudioViewer
+        accountScope={null}
+        active={active}
+        contentRevision={null}
+        folderNodeId={12}
+        libraryId={3}
+        fileUrl={`audio-${kind}://library/3/node/12`}
+        tabId="audio-label-dots"
+      />
+    </LibraryWorkspaceControlsContext.Provider>
   );
   let viewer!: TestRenderer.ReactTestRenderer;
   try {
+    mocks.getFileLink.mockClear();
+    mocks.getChildrenByNodeId.mockClear();
+    mocks.activities.set(12, { workId: 12, completed: true, plays: 6, totalItems: 1 });
     await act(async () => { viewer = TestRenderer.create(render('archive')); });
     expect(mocks.fileLabels).toHaveBeenLastCalledWith(3, true);
     const row = viewer.root.findByProps({ role: 'listitem' });
     expect(row.props['data-file-label-node-id']).toBe(12);
+    expect(ensure).toHaveBeenCalledWith([12]);
+    expect(row.findByProps({ className: 'song-artist' }).children).toEqual(['林溪']);
+    await act(async () => row.props.onClick());
+    expect(mocks.getFileLink).not.toHaveBeenCalled();
+    expect(mocks.getChildrenByNodeId).not.toHaveBeenCalled();
     const dotColumn = row.findByProps({ className: 'song-labels' });
     const children = row.children;
     expect(children[children.indexOf(dotColumn) - 1]).toMatchObject({ props: { className: 'song-primary' } });
     expect(children.slice(children.indexOf(dotColumn) + 1)).toMatchObject([
       { props: { className: 'song-album' } },
+      { props: { className: 'song-position' } },
       { props: { className: 'song-duration' } },
     ]);
     expect(dotColumn.findAllByProps({ title: '待整理' })).not.toHaveLength(0);
     const header = viewer.root.findByProps({ className: 'song-list-header' });
+    expect(header.findByProps({ className: 'song-position' }).children).toEqual(['进度']);
+    expect(row.findByProps({ className: 'song-position' }).children).toEqual(['已听完']);
+    expect(row.findByProps({ className: 'song-position-narrow' }).children).toEqual(['已听完']);
     expect(header.children[0]).toMatchObject({ props: { role: 'status' }, children: ['共 1 首'] });
     expect(header.children[1]).toMatchObject({ props: { className: 'song-header-title' } });
     expect(header.children[2]).toMatchObject({ children: [] });
     expect(header.children.slice(3)).toMatchObject([
       { props: { className: 'song-header-album' } },
+      { props: { className: 'song-position' } },
       { props: { className: 'song-header-duration' } },
     ]);
     expect(viewer.root.findAllByProps({ className: 'archive-header' })).toHaveLength(0);
@@ -278,9 +336,11 @@ it('places file labels between name and album only for archive song rows', async
 
     await act(async () => { viewer.update(render('folder')); });
     expect(mocks.fileLabels).toHaveBeenLastCalledWith(3, false);
+    expect(ensure).toHaveBeenCalledTimes(1);
     expect(viewer.root.findAllByProps({ className: 'song-labels' })).toHaveLength(0);
     expect(viewer.root.findByProps({ role: 'listitem' }).props['data-file-label-node-id']).toBeUndefined();
   } finally {
+    mocks.activities.clear();
     act(() => viewer?.unmount());
   }
 });

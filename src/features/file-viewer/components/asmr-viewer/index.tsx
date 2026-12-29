@@ -5,7 +5,6 @@ import {
   getChildrenByNodeId,
   getFileLink,
 } from '@/features/file-explorer/services/file.api';
-import { queryLibraryTags, readNodeTags, type TagItem } from '@/features/tag-management/services/tag.api';
 import { getDirectoryBuiltInIcon, getFileNodeIcon, getFileNodeIconByParentBuiltInType, isImageExtension } from '@/features/file-explorer/utils/file-node-icon';
 import { mapAudioArchiveChildrenForDisplay, normalizeArchiveMode } from '@/features/file-explorer/hooks/use-repository-tree/tree-utils';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
@@ -25,7 +24,6 @@ import {
   parseAsmrViewerSessionSnapshot,
   type AsmrNodeItem,
   type AsmrPathItem,
-  type AsmrViewMetaPayload,
   type AsmrViewerSessionSnapshot,
 } from './asmr-viewer-session';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
@@ -41,11 +39,16 @@ import { usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLa
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { API_CONFIG } from '@/config/api';
 import { matchesLibraryMutationScope, notifyLibraryNodesMutated, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
-import { LibraryTagPicker } from '@/features/tag-management/components/LibraryTagPicker';
-import { saveAsmrMetadata, type AsmrMetadataDraft } from './asmr-metadata-editor';
+import { readAsmrFields, saveAsmrMetadata, type AsmrMetadataDraft, type AsmrMetadataSaveResult } from './asmr-metadata-editor';
 import AsmrPlaybackMarker from './AsmrPlaybackMarker';
 import { useAsmrFileMenu } from './use-asmr-file-menu';
 import { useI18n } from '@/shared/i18n/react';
+import {
+  ActivityMarkButton, consumeActivityJump, formatActivity, formatMediaProgress, useActivityJump, useActivitySummaries,
+} from '@/features/personal-activity';
+import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
+import { mediaAnchor, type MediaActivitySource } from '../../services/media-activity';
+import { loadMediaResume, type MediaPosition } from '../../services/media-resume';
 import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { localizeApiError } from '@/service/request/localize-api-error';
@@ -104,7 +107,6 @@ function formatFileSize(size?: number): string {
 }
 
 function resolveRowType(item: AsmrNodeItem): string {
-  if (isDirectoryNode(item)) return '文件夹';
   const ext = normalizeExt(item.ext);
   if (ext) return ext.toUpperCase();
   return item.mimeType || '文件';
@@ -120,15 +122,37 @@ function resolveFileType(item: AsmrNodeItem): PreviewFileType {
   }).previewKind;
 }
 
+function isAudioTrack(item: AsmrNodeItem): boolean {
+  return !isDirectoryNode(item) && resolveFileType(item) === 'audio';
+}
+
+// Resumption can target a nested track while the user is browsing another
+// directory. Rebuild that track's queue without changing their list or scroll.
+async function resolveTrackQueue(libraryId: number, rootId: number, itemId: number) {
+  const file = await fetchNodeDetailById(itemId);
+  if (file.id !== itemId || file.libraryId !== libraryId || !isAudioTrack(file)) return;
+  const visited = new Set<number>();
+  let id = file.parentId;
+  while (id !== rootId) {
+    if (!id || visited.has(id) || visited.size >= 128) return;
+    visited.add(id);
+    const folder = await fetchNodeDetailById(id);
+    if (folder.id !== id || folder.libraryId !== libraryId || !isDirectoryNode(folder)) return;
+    id = folder.parentId;
+  }
+  const items = await getChildrenByNodeId(file.parentId, libraryId);
+  return { queue: sortNodes(items as AsmrNodeItem[]).filter(isAudioTrack), parentId: file.parentId };
+}
+
 function isImageFile(item: AsmrNodeItem): boolean {
   if (isDirectoryNode(item)) return false;
   if (item.mimeType?.startsWith('image/')) return true;
   return isImageExtension(item.ext);
 }
 
-function normalizeViewerTitle(fileName?: string | null): string {
+function normalizeViewerTitle(fileName: string | null | undefined, fallback: string): string {
   const raw = String(fileName || '').trim();
-  if (!raw) return 'ASMR 集合';
+  if (!raw) return fallback;
   if (raw.toUpperCase().startsWith('ASMR ·')) {
     const parts = raw.split('·');
     if (parts.length >= 2) {
@@ -139,40 +163,8 @@ function normalizeViewerTitle(fileName?: string | null): string {
   return raw;
 }
 
-function parseViewMeta(raw?: string | null): AsmrViewMetaPayload {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as AsmrViewMetaPayload;
-    }
-  } catch {
-    return {};
-  }
-  return {};
-}
-
 function sanitizeMetaText(input: string): string {
   return String(input || '').trim();
-}
-
-function resolveMetaNumber(input: unknown): number | null {
-  const next = Number(input);
-  return Number.isFinite(next) && next > 0 ? next : null;
-}
-
-function resolveMetaNumberList(input: unknown): number[] {
-  if (!Array.isArray(input)) {
-    return [];
-  }
-  const result: number[] = [];
-  input.forEach((item) => {
-    const next = resolveMetaNumber(item);
-    if (next !== null && !result.includes(next)) {
-      result.push(next);
-    }
-  });
-  return result;
 }
 
 function formatDuration(time: number): string {
@@ -193,7 +185,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { setFileUrl } = useFileViewer();
   const routeInfo = useMemo(() => parseAsmrRouteInfo(fileUrl), [fileUrl]);
   const libraryId = useMemo(() => {
@@ -211,7 +203,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     }
     return null;
   }, [folderNodeId, routeInfo?.nodeId]);
-  const fallbackTitle = useMemo(() => normalizeViewerTitle(fileName), [fileName]);
+  const fallbackTitle = useMemo(() => normalizeViewerTitle(fileName, t('activity-media.collection')), [fileName, t]);
   const asmrOwnerKey = useMemo(() => resolveAsmrOwnerKey(fileUrl, rootNodeId), [fileUrl, rootNodeId]);
 
   const [pathStack, setPathStack] = useState<AsmrPathItem[]>([]);
@@ -219,8 +211,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [collectionName, setCollectionName] = useState<string>(fallbackTitle);
   const [rootIconContext, setRootIconContext] = useState<Pick<AsmrPathItem, 'builtInType' | 'archiveMode'> | null>(null);
-  const [legacyTagText, setLegacyTagText] = useState('');
-  const [collectionTagIds, setCollectionTagIds] = useState<number[]>([]);
   const [collectionSn, setCollectionSn] = useState<string>('');
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<'media.asmr.directoryInvalid' | 'media.asmr.directoryLoadFailed' | null>(null);
@@ -245,10 +235,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorSaving, setEditorSaving] = useState(false);
   const [editorName, setEditorName] = useState('');
-  const [editorTagIds, setEditorTagIds] = useState<number[]>([]);
   const [editorSn, setEditorSn] = useState('');
   const [editorCoverNodeId, setEditorCoverNodeId] = useState<number | null>(null);
-  const [asmrTagOptions, setAsmrTagOptions] = useState<TagItem[]>([]);
+  const [editorConflict, setEditorConflict] = useState<AsmrMetadataSaveResult>();
   const editorBaselineRef = useRef<AsmrMetadataDraft | null>(null);
   const editorRequestIdRef = useRef(0);
   const editorSavingRef = useRef(false);
@@ -271,6 +260,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     getPlayerState,
     isOwnedSource,
     isPlaybackRequestCurrent,
+    restorePosition,
     play,
     playerState,
     seekTo,
@@ -295,7 +285,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const listRequestIdRef = useRef(0);
   const coverRequestIdRef = useRef(0);
   const coverPickerRequestIdRef = useRef(0);
-  const audioUrlCacheRef = useRef<Map<number, string>>(new Map());
   const activePlaybackRequestIdRef = useRef<number | null>(null);
   const listViewportRef = useRef<HTMLDivElement | null>(null);
   const setListViewport = useCallback((element: HTMLDivElement | null) => {
@@ -409,18 +398,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     () => audioQueue.findIndex(item => item.id === currentAudioId),
     [audioQueue, currentAudioId],
   );
-  const asmrTagOptionMap = useMemo(() => {
-    const map = new Map<number, TagItem>();
-    asmrTagOptions.forEach((option) => {
-      map.set(option.id, option);
-    });
-    return map;
-  }, [asmrTagOptions]);
-  const selectedTagItems = useMemo(() => collectionTagIds.map(id => {
-    const tag = asmrTagOptionMap.get(id);
-    return { id, name: tag ? `${tag.name}${tag.deleted ? '（已删除）' : tag.enabled === 0 ? '（已停用）' : ''}` : `#${id}`,
-      color: tag?.color, textColor: tag?.textColor };
-  }), [asmrTagOptionMap, collectionTagIds]);
   const title = sanitizeMetaText(collectionName) || fallbackTitle;
   const breadcrumbTitle = [title, ...pathStack.slice(1).map(item => item.name)].join(' / ');
   const currentDirectory = pathStack.length > 1 ? pathStack[pathStack.length - 1] : rootIconContext;
@@ -432,6 +409,20 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     const rows = mapAudioArchiveChildrenForDisplay(nodes, { builtInType: parentBuiltInType, archiveMode: parentArchiveMode });
     return new Set(rows.filter(row => row.options?.audioArchiveHasSubtitle).map(row => row.item.id));
   }, [items, parentArchiveMode, parentBuiltInType]);
+  const summary = useActivitySummaries(libraryId, active && rootNodeId ? [rootNodeId] : []).get(rootNodeId ?? 0);
+  const tracks = useMemo(() => items.filter(isAudioTrack), [items]);
+  const trackActivity = useVisibleActivity(listViewportRef, libraryId, active && !!rootNodeId && !listLoading,
+    tracks, rootNodeId ?? undefined);
+  const jump = useActivityJump(libraryId, rootNodeId);
+  const pendingJump = useRef<typeof jump>();
+  const resumeId = summary?.itemId;
+  const resumeIndex = audioQueue.findIndex(item => item.id === resumeId);
+  const resumeTrack = audioQueue[resumeIndex] ?? tracks.find(item => item.id === resumeId);
+  const resumeLabel = resumeTrack ? resolveDisplayName(resumeTrack) : summary?.anchor?.label;
+  const resume = formatActivity(resumeIndex >= 0 && summary?.anchor?.kind === 'audio'
+    ? { ...summary, anchor: { ...summary.anchor, index: audioQueue.length > 1 ? resumeIndex + 1 : undefined } }
+    : summary, 'audio', t, locale);
+  const resumeSeconds = summary?.anchor?.kind === 'audio' ? summary.anchor.seconds : undefined;
   const hasPrevAudio = currentAudioQueueIndex > 0;
   const hasNextAudio = currentAudioQueueIndex >= 0 && currentAudioQueueIndex < audioQueue.length - 1;
   const visibleCurrentTime = seekingTime ?? playerState.currentTime;
@@ -463,8 +454,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       const active = audioQueue[currentAudioQueueIndex];
       return resolveDisplayName(active);
     }
-    return playerState.trackName || '未选择音频';
-  }, [audioQueue, currentAudioQueueIndex, playerState.trackName]);
+    return playerState.trackName || t('activity-media.unselected');
+  }, [audioQueue, currentAudioQueueIndex, playerState.trackName, t]);
 
   const loadDirectory = useCallback(async (targetNodeId: number, nextPathStack: AsmrPathItem[]) => {
     if (!libraryId) {
@@ -500,22 +491,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     }
   }, [libraryId]);
 
-  const resolveAudioUrl = useCallback(async (item: AsmrNodeItem): Promise<string> => {
-    const cached = audioUrlCacheRef.current.get(item.id);
-    if (cached) {
-      return cached;
-    }
-    if (!libraryId) {
-      throw new Error('ASMR 目录参数异常');
-    }
-    const url = await getFileLink(item.id, libraryId, 60);
-    if (!url) {
-      throw new Error('无法获取音频访问地址');
-    }
-    audioUrlCacheRef.current.set(item.id, url);
-    return url;
-  }, [libraryId]);
-
   const cancelPendingAudioPlayback = useCallback(() => {
     const requestId = activePlaybackRequestIdRef.current;
     activePlaybackRequestIdRef.current = null;
@@ -531,35 +506,65 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     libraryId,
   ]);
 
+  const trackSource = useCallback((queue: AsmrNodeItem[], index: number): MediaActivitySource | undefined => {
+    if (!rootNodeId || !libraryId || !queue[index]) return;
+    return {
+      kind: 'audio', libraryId, workId: rootNodeId, itemId: queue[index].id,
+      index: queue.length > 1 ? index + 1 : undefined, label: resolveDisplayName(queue[index]),
+    };
+  }, [libraryId, rootNodeId]);
+  const playingSource = useMemo(() => trackSource(audioQueue, currentAudioQueueIndex),
+    [audioQueue, currentAudioQueueIndex, trackSource]);
   const describeAudioQueue = useCallback((queue: AsmrNodeItem[]): AudioTrackPresentation => ({
     artist: 'ASMR',
     album: title,
     coverNodeId,
     playlist: queue.length > 1 ? {
       mode: 'order',
-      tracks: queue.map(item => ({ nodeId: item.id, title: resolveDisplayName(item), thumbnailUrl: coverUrl, coverNodeId })),
+      tracks: queue.map((item, index) => ({
+        nodeId: item.id, title: resolveDisplayName(item), thumbnailUrl: coverUrl, coverNodeId,
+        activity: trackSource(queue, index),
+      })),
     } : undefined,
-  }), [coverNodeId, coverUrl, title]);
+  }), [coverNodeId, coverUrl, title, trackSource]);
   const presentation = useMemo(() => describeAudioQueue(audioQueue), [audioQueue, describeAudioQueue]);
   useEffect(() => {
     const track = audioQueue[currentAudioQueueIndex];
     if (track && isCurrentAudioSource && !coverLoading) {
-      updateTrackPresentation(track.id, resolveDisplayName(track), coverUrl, presentation);
+      updateTrackPresentation(track.id, resolveDisplayName(track), coverUrl, { ...presentation, activity: playingSource });
     }
-  }, [audioQueue, coverLoading, coverUrl, currentAudioQueueIndex, isCurrentAudioSource, presentation, updateTrackPresentation]);
+  }, [audioQueue, coverLoading, coverUrl, currentAudioQueueIndex, isCurrentAudioSource, playingSource, presentation, updateTrackPresentation]);
 
   const playAudioInAsmr = useCallback(async (
-    targetAudio: AsmrNodeItem,
+    target: AsmrNodeItem | number,
     queue: AsmrNodeItem[],
     parentNodeId?: number | null,
-    options?: { animateTransition?: boolean },
+    options?: { animateTransition?: boolean; automatic?: boolean; position?: MediaPosition; paused?: boolean },
   ) => {
     const requestId = beginPlaybackRequest();
     activePlaybackRequestIdRef.current = requestId;
     notifyRetentionChanged();
     try {
-      const url = await resolveAudioUrl(targetAudio);
+      if (!libraryId || !rootNodeId) return;
+      if (typeof target === 'number') {
+        const located = await resolveTrackQueue(libraryId, rootNodeId, target);
+        if (!isPlaybackRequestCurrent(requestId)) return;
+        queue = located?.queue ?? [];
+        parentNodeId = located?.parentId;
+      }
+      const targetAudio = typeof target === 'number' ? queue.find(item => item.id === target) : target;
+      if (!targetAudio || (typeof target === 'number' && !activeRef.current)) {
+        if (activeRef.current) Toast.error(t('activity-media.queueFailed'));
+        return;
+      }
+      const activity = trackSource(queue, queue.findIndex(item => item.id === targetAudio.id));
+      const [url, position] = await Promise.all([
+        getFileLink(targetAudio.id, libraryId, 60),
+        options?.automatic ? undefined : options?.position ?? loadMediaResume(activity, 'item'),
+      ]);
       if (!isPlaybackRequestCurrent(requestId)) return;
+      if (typeof target === 'number' && !activeRef.current) return;
+      if (!url) throw new Error(t('media.download.fileLinkMissing'));
       const previousState = getPlayerState();
       const shouldAnimate = Boolean(
         options?.animateTransition
@@ -575,11 +580,22 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         coverUrl,
         targetAudio.id,
         requestId,
-        describeAudioQueue(queue),
+        { ...describeAudioQueue(queue), activity },
       );
       if (!claimed) return;
-      const started = await play(requestId);
-      if (!started || !isPlaybackRequestCurrent(requestId)) return;
+      if (position) {
+        const status = await restorePosition(requestId, position, options?.paused);
+        if (status === 'stale') return;
+        if (status === 'invalid' && options?.position) {
+          Toast.error(t('activity-media.unavailable'));
+          return;
+        }
+      }
+      if (!options?.paused) {
+        const started = await play(requestId);
+        if (!started || !isPlaybackRequestCurrent(requestId)) return;
+      }
+      lastHandledEndedSerialRef.current = getPlayerState().endedSerial;
       setAudioQueue(queue);
       setCurrentAudioId(targetAudio.id);
       currentAudioParentNodeIdRef.current = parentNodeId
@@ -597,7 +613,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     } catch (error: any) {
       if (!isPlaybackRequestCurrent(requestId)) return;
       runtimeLogger.error('ASMR 音频播放失败:', error);
-      Toast.error(error?.message || '播放音频失败');
+      Toast.error(localizeApiError(error, t, t('activity-media.playFailed')));
     } finally {
       if (activePlaybackRequestIdRef.current === requestId) {
         activePlaybackRequestIdRef.current = null;
@@ -611,10 +627,28 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     ensureSource,
     getPlayerState,
     isPlaybackRequestCurrent,
+    libraryId,
     notifyRetentionChanged,
     play,
-    resolveAudioUrl,
+    restorePosition,
+    rootNodeId,
+    t,
+    trackSource,
   ]);
+
+  const locateTrack = useCallback((id: number, position: MediaPosition, paused: boolean) => {
+    return playAudioInAsmr(id, tracks, pathStack[pathStack.length - 1]?.id, { position, paused });
+  }, [pathStack, playAudioInAsmr, tracks]);
+
+  useEffect(() => {
+    if (!active || listLoading || !jump || jump.anchor.kind !== 'audio' || jump.workId !== rootNodeId
+      || pendingJump.current === jump || jump.invalid || jump.anchor.seconds === undefined) return;
+    pendingJump.current = jump;
+    void locateTrack(jump.itemId, jump.anchor, true).finally(() => {
+      consumeActivityJump(jump);
+      if (pendingJump.current === jump) pendingJump.current = undefined;
+    });
+  }, [active, jump, listLoading, locateTrack, rootNodeId]);
 
   const resolveCover = useCallback(async (
     rootChildren: AsmrNodeItem[],
@@ -626,10 +660,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       return;
     }
 
-    const preferredId = resolveMetaNumber(preferredCoverNodeId);
     const fallbackCover = rootChildren.find(isImageFile);
     const fallbackId = fallbackCover ? fallbackCover.id : null;
-    const candidateIds = [preferredId, fallbackId]
+    const candidateIds = [preferredCoverNodeId, fallbackId]
       .filter((id): id is number => Number.isFinite(id) && Number(id) > 0)
       .filter((id, index, arr) => arr.indexOf(id) === index);
 
@@ -701,16 +734,13 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
   const loadCollectionMeta = useCallback(async (targetNodeId: number) => {
     if (!libraryId) throw new Error('资料库参数异常');
-    const [detail, tags] = await Promise.all([
-      fetchNodeDetailById(targetNodeId), readNodeTags(targetNodeId, libraryId, 'content'),
-    ]);
+    const detail = await fetchNodeDetailById(targetNodeId);
     if (detail.id !== targetNodeId || detail.libraryId !== libraryId) throw new Error('集合所属资料库已变化');
-    const viewMeta = parseViewMeta(detail.viewMeta);
+    const { sn, coverNodeId } = readAsmrFields(detail.viewMeta);
     return {
       name: sanitizeMetaText(detail.name) || fallbackTitle,
-      tagIds: tags.tagIds,
-      sn: sanitizeMetaText(String(viewMeta.sn || '')),
-      preferredCoverNodeId: resolveMetaNumber(viewMeta.coverNodeId),
+      sn,
+      preferredCoverNodeId: coverNodeId,
       builtInType: detail.builtInType,
       archiveMode: detail.archiveMode,
     };
@@ -719,44 +749,23 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   useEffect(() => {
     let disposed = false;
     let requestId = 0;
-    setCollectionTagIds([]);
-    setLegacyTagText('');
     if (!libraryId || !rootNodeId) return;
     const refresh = async () => {
       const current = ++requestId;
       try {
-        const state = await readNodeTags(rootNodeId, libraryId, 'content');
+        const [meta, children] = await Promise.all([loadCollectionMeta(rootNodeId), getChildrenByNodeId(rootNodeId, libraryId)]);
         if (disposed || current !== requestId) return;
-        const detail = state.tagIds.length === 0 ? await fetchNodeDetailById(rootNodeId) : null;
-        if (disposed || current !== requestId) return;
-        if (detail && (detail.id !== rootNodeId || detail.libraryId !== libraryId)) throw new Error('集合所属资料库已变化');
-        setCollectionTagIds(state.tagIds);
-        setLegacyTagText(detail ? sanitizeMetaText(String(parseViewMeta(detail.viewMeta).tag || '')) : '');
-      } catch (error) { if (!disposed) runtimeLogger.warn('加载集合标签关系失败:', error); }
+        setCollectionName(meta.name);
+        setCollectionSn(meta.sn);
+        await resolveCover(sortNodes(children as AsmrNodeItem[]), meta.preferredCoverNodeId);
+      } catch (error) { if (!disposed) runtimeLogger.warn('刷新 ASMR 集合信息失败:', error); }
     };
     const unsubscribe = subscribeLibraryNodesMutated(event => {
-      if (event.fileLabelsChanged || event.nodeId !== rootNodeId || !matchesLibraryMutationScope(event, accountScope, API_CONFIG.BASE_URL, libraryId)) return;
+      if (editorSavingRef.current || event.fileLabelsChanged || event.nodeId !== rootNodeId || !matchesLibraryMutationScope(event, accountScope, API_CONFIG.BASE_URL, libraryId)) return;
       void refresh();
     });
-    void refresh();
     return () => { disposed = true; unsubscribe(); };
-  }, [accountScope, libraryId, rootNodeId, reloadToken]);
-
-  useEffect(() => {
-    let canceled = false;
-    setAsmrTagOptions([]);
-    if (!libraryId || collectionTagIds.length === 0) return;
-    void (async () => {
-      const tags: TagItem[] = [];
-      for (let offset = 0; offset < collectionTagIds.length; offset += 100) {
-        const page = await queryLibraryTags({ libraryId, usage: 'content', ids: collectionTagIds.slice(offset, offset + 100), limit: 100 });
-        if (canceled) return;
-        tags.push(...page.entries);
-      }
-      setAsmrTagOptions(tags);
-    })().catch(error => { if (!canceled) runtimeLogger.warn('加载集合标签名称失败:', error); });
-    return () => { canceled = true; };
-  }, [accountScope, libraryId, collectionTagIds]);
+  }, [accountScope, libraryId, loadCollectionMeta, resolveCover, rootNodeId]);
 
   // MediaHub 注册由 globalAudioPlayer 服务层完成；详见 docs/media-hub-contract.md。
   // 卸载时不主动 clear，tab 关闭由 FileViewerContext.releaseForTab 兜底。
@@ -771,7 +780,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       setListError('media.asmr.directoryInvalid');
       setListLoading(false);
       setCollectionName(fallbackTitle);
-      setCollectionTagIds([]);
       setCollectionSn('');
 
       setCover(null);
@@ -781,7 +789,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
     const rootPath: AsmrPathItem[] = [{ id: rootNodeId, name: 'ROOT' }];
     hasLoadedListRef.current = false;
-    audioUrlCacheRef.current.clear();
     setCover(null);
 
     setCoverLoading(true);
@@ -975,14 +982,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       const fileType = resolveFileType(item);
       if (fileType === 'audio') {
         if (item.id === currentAudioId && toggleCurrentAudio()) return;
-        const queue = items.filter(candidate => (
-          !isDirectoryNode(candidate) && resolveFileType(candidate) === 'audio'
-        ));
-        await playAudioInAsmr(
-          item,
-          queue,
-          pathStack[pathStack.length - 1]?.id ?? null,
-        );
+        await playAudioInAsmr(item, tracks, pathStack[pathStack.length - 1]?.id ?? null);
         return;
       }
       if (fileType === 'other') return;
@@ -997,7 +997,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       runtimeLogger.error('打开 ASMR 内文件失败:', error);
       Toast.error(error?.message || '打开文件失败');
     }
-  }, [active, currentAudioId, items, libraryId, loadDirectory, pathStack, playAudioInAsmr, setFileUrl, toggleCurrentAudio]);
+  }, [active, currentAudioId, libraryId, loadDirectory, pathStack, playAudioInAsmr, setFileUrl, toggleCurrentAudio, tracks]);
 
   const handleJumpToCrumb = useCallback(async (index: number) => {
     if (index < 0 || index >= pathStack.length) return;
@@ -1025,7 +1025,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     if (!hasNextAudio || currentAudioQueueIndex < 0) return;
     const nextTrack = audioQueue[currentAudioQueueIndex + 1];
     if (nextTrack) {
-      void playAudioInAsmr(nextTrack, audioQueue, currentAudioParentNodeIdRef.current, { animateTransition: true });
+      void playAudioInAsmr(nextTrack, audioQueue, currentAudioParentNodeIdRef.current, { animateTransition: true, automatic: true });
     }
   }, [
     active,
@@ -1041,6 +1041,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     if (!rootNodeId || !libraryId || editorSavingRef.current) return;
     const requestId = ++editorRequestIdRef.current;
     editorBaselineRef.current = null;
+    setEditorConflict(undefined);
     setEditorVisible(true);
     setEditorLoading(true);
     const rootPath: AsmrPathItem[] = [{ id: rootNodeId, name: 'ROOT' }];
@@ -1049,9 +1050,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       try {
         const meta = await loadCollectionMeta(rootNodeId);
         if (requestId !== editorRequestIdRef.current) return;
-        editorBaselineRef.current = { name: meta.name, tagIds: meta.tagIds, sn: meta.sn, coverNodeId: meta.preferredCoverNodeId };
+        editorBaselineRef.current = { name: meta.name, sn: meta.sn, coverNodeId: meta.preferredCoverNodeId };
         setEditorName(meta.name);
-        setEditorTagIds(meta.tagIds);
         setEditorSn(meta.sn);
         setEditorCoverNodeId(meta.preferredCoverNodeId);
       } catch (error) {
@@ -1079,6 +1079,20 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     await loadCoverPickerDirectory(item.id, nextStack);
   }, [coverPickerPathStack, loadCoverPickerDirectory]);
 
+  const acceptLatestField = () => {
+    const conflict = editorConflict?.conflict;
+    const baseline = editorBaselineRef.current;
+    if (!conflict || !baseline || editorSavingRef.current) return;
+    if (conflict.field === 'serialNumber') {
+      editorBaselineRef.current = { ...baseline, sn: conflict.latest };
+      setEditorSn(conflict.latest);
+    } else {
+      editorBaselineRef.current = { ...baseline, coverNodeId: conflict.latest };
+      setEditorCoverNodeId(conflict.latest);
+    }
+    setEditorConflict(undefined);
+  };
+
   const handleSaveEditor = useCallback(async () => {
     const baseline = editorBaselineRef.current;
     if (!rootNodeId || !libraryId || !baseline || editorSavingRef.current || editorLoading) return;
@@ -1091,13 +1105,13 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     editorSavingRef.current = true;
     setEditorSaving(true);
     const result = await saveAsmrMetadata(libraryId, rootNodeId, baseline, {
-      name: nextName, tagIds: resolveMetaNumberList(editorTagIds), sn: sanitizeMetaText(editorSn), coverNodeId: editorCoverNodeId,
+      name: nextName, sn: sanitizeMetaText(editorSn), coverNodeId: editorCoverNodeId,
     }, { assertCurrent });
     if (requestId !== editorRequestIdRef.current) return;
     editorBaselineRef.current = result.baseline;
+    setEditorConflict(result.conflict ? result : undefined);
     if (result.savedFields.includes('name')) setCollectionName(result.baseline.name);
     if (result.savedFields.includes('serialNumber')) setCollectionSn(result.baseline.sn);
-    if (result.savedFields.includes('tags')) setLegacyTagText('');
     if (accountScope && result.savedFields.length > 0) {
       notifyLibraryNodesMutated({ accountScope, backendScope: API_CONFIG.BASE_URL, libraryId, nodeId: rootNodeId,
         affectedParentIds: result.affectedParentIds, ...(result.savedFields.includes('name') ? { name: result.baseline.name, type: 'dir' } : {}) });
@@ -1105,35 +1119,30 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     if (result.status === 'saved') {
       setEditorVisible(false);
       Toast.success(describeAsmrMetadataSave(result, getCurrentAppLanguage()));
-      // 展示刷新失败不能把已提交的保存变成失败，更不能再次提交。
-      try {
-        const [children, meta] = await Promise.all([getChildrenByNodeId(rootNodeId, libraryId), loadCollectionMeta(rootNodeId)]);
-        assertCurrent();
-        setCollectionName(meta.name);
-        setCollectionTagIds(meta.tagIds);
-        setCollectionSn(meta.sn);
-        await resolveCover(sortNodes(children as AsmrNodeItem[]), meta.preferredCoverNodeId);
-      } catch (error) { runtimeLogger.warn('ASMR 信息已保存，但封面刷新未完成:', error); }
-    } else {
+    } else if (!result.conflict) {
       runtimeLogger.warn('ASMR 保存未完成:', result.error);
       Toast.error(describeAsmrMetadataSave(result, getCurrentAppLanguage()));
       if (result.status === 'unknown') {
         setEditorVisible(false);
         editorBaselineRef.current = null;
-        try {
-          const meta = await loadCollectionMeta(rootNodeId);
-          assertCurrent();
-          setCollectionName(meta.name);
-          setCollectionTagIds(meta.tagIds);
-          setCollectionSn(meta.sn);
-        } catch (error) { runtimeLogger.warn('ASMR 保存结果核对未完成:', error); }
       }
+    }
+    // Refresh the displayed collection independently of the draft. A failed
+    // rename does not undo an earlier cover change.
+    if (result.status === 'saved' || result.status === 'unknown' || result.conflict || result.savedFields.includes('cover')) {
+      try {
+        const [children, meta] = await Promise.all([getChildrenByNodeId(rootNodeId, libraryId), loadCollectionMeta(rootNodeId)]);
+        assertCurrent();
+        setCollectionName(meta.name);
+        setCollectionSn(meta.sn);
+        await resolveCover(sortNodes(children as AsmrNodeItem[]), meta.preferredCoverNodeId);
+      } catch (error) { runtimeLogger.warn('ASMR 信息刷新未完成:', error); }
     }
     if (requestId === editorRequestIdRef.current) {
       editorSavingRef.current = false;
       setEditorSaving(false);
     }
-  }, [accountScope, editorCoverNodeId, editorLoading, editorName, editorSn, editorTagIds, libraryId, loadCollectionMeta, resolveCover, rootNodeId]);
+  }, [accountScope, editorCoverNodeId, editorLoading, editorName, editorSn, libraryId, loadCollectionMeta, resolveCover, rootNodeId]);
 
   return (
     <AsmrViewerWrapper data-player-active={currentAudioId !== null}>
@@ -1170,34 +1179,24 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           <p className="subtitle" title={collectionSn || ''}>
             {collectionSn || '-'}
           </p>
-          <div className="meta-divider" />
-          <div className="tag-list">
-            {selectedTagItems.length > 0 ? (
-              selectedTagItems.map(tag => (
-                <span
-                  key={`asmr-tag-${tag.id}`}
-                  className="tag-pill"
-                  style={{
-                    background: tag.color || 'var(--semi-color-fill-0)',
-                    color: tag.textColor || (tag.color ? '#fff' : 'var(--semi-color-text-1)'),
-                    borderColor: tag.color || 'var(--semi-color-border)',
-                  }}
-                >
-                  {tag.name}
-                </span>
-              ))
-            ) : legacyTagText ? (
-              <span className="tag-pill fallback">{legacyTagText}</span>
-            ) : (
-              <span className="tag-empty">暂无标签</span>
-            )}
-          </div>
+          {resume.primary && (
+            <div className="work-activity">
+              {resumeSeconds !== undefined && resumeId ? (
+                <button type="button" className="work-resume"
+                  onClick={() => { void locateTrack(resumeId, { seconds: resumeSeconds }, false); }}>
+                  {t('activity-media.resume', { position: resume.primary })}
+                </button>
+              ) : <span>{resume.primary}</span>}
+              {resumeSeconds !== undefined && resumeLabel && <span className="resume-track" title={resumeLabel}>{resumeLabel}</span>}
+              {resume.secondary && <span className="work-details">{resume.secondary}</span>}
+            </div>
+          )}
         </div>
       </section>
 
       <section className="bottom-section">
         <div className="path-strip">
-          <nav className="path-breadcrumb" aria-label="ASMR 目录路径" title={breadcrumbTitle}>
+          <nav className="path-breadcrumb" aria-label={t('activity-media.directory')} title={breadcrumbTitle}>
             {pathStack.map((item, index) => {
               const isCurrent = index === pathStack.length - 1;
               const name = index === 0 ? title : item.name;
@@ -1224,13 +1223,14 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           {listLoading ? null : listError ? (
             <div className="state-error">{t(listError)}</div>
           ) : items.length === 0 ? (
-            <div className="state-empty">当前目录为空</div>
+            <div className="state-empty">{t('media.asmr.empty')}</div>
           ) : (
             <>
               <div className="rows">
                 {items.map((item) => {
                   const isDir = isDirectoryNode(item);
                   const displayName = resolveDisplayName(item);
+                  const position = formatMediaProgress(trackActivity.get(item.id), 'audio', t, locale).primary;
                   const isCurrentAudioRow = !isDir && isCurrentAudioSource && item.id === currentAudioId;
                   return (
                     <div
@@ -1267,7 +1267,10 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                               hasAudioSubtitle: audioIdsWithSubtitles?.has(item.id),
                             })}
                         </span>
-                        <span className="row-name">{displayName}</span>
+                        <span className="row-track">
+                          <span className="row-name">{displayName}</span>
+                          {position && <span className="track-position compact">{position}</span>}
+                        </span>
                         {isCurrentAudioRow ? (
                           <AsmrPlaybackMarker playing={playerState.isPlaying} active={active} onToggle={toggleCurrentAudio} />
                         ) : null}
@@ -1275,7 +1278,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                       <div className="row-file-labels">
                         <FileLabelDots tags={badgesByNode.get(item.id)} />
                       </div>
-                      <span className="row-type">{resolveRowType(item)}</span>
+                      <span className="track-position wide" title={position}>{position}</span>
+                      <span className="row-type">{isDir ? t('activity-media.folder') : resolveRowType(item)}</span>
                       <span className="row-size">{isDir ? '-' : formatFileSize(item.fileSize)}</span>
                     </div>
                   );
@@ -1339,6 +1343,14 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
             <div className="player-extra">
               <span className="time-display">{formatDuration(visibleCurrentTime)} / {formatDuration(playerState.duration)}</span>
 
+              {playingSource && isCurrentAudioSource && (
+                <ActivityMarkButton target={playingSource} anchor={() => {
+                  const live = getPlayerState();
+                  return live.sourceNodeId === currentAudioId && live.src === currentAudioSrc
+                    && isGlobalAudioOwnedBy(live, { ownerType: 'asmr', ownerKey: asmrOwnerKey, tabId, libraryId })
+                    ? mediaAnchor(playingSource, live.currentTime) : undefined;
+                }} />
+              )}
               <MediaVolumeControl
                 muted={playerState.isMuted}
                 volume={playerState.volume}
@@ -1395,17 +1407,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                 />
               </div>
               <div>
-                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>{t('media.asmr.tags')}</div>
-                {libraryId && <LibraryTagPicker
-                  libraryId={libraryId}
-                  usage="content"
-                  valueIds={editorTagIds}
-                  onChange={setEditorTagIds}
-                  disabled={editorSaving}
-                  placeholder={t('media.asmr.searchTags')}
-                />}
-              </div>
-              <div>
                 <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>{t('media.asmr.sn')}</div>
                 <Input
                   disabled={editorSaving}
@@ -1435,6 +1436,14 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                   {t('media.asmr.clearCover')}
                 </Button>
               </div>
+              {editorConflict && <div style={{ overflowWrap: 'anywhere' }}>
+                <div role="alert" style={{ color: 'var(--semi-color-text-0)', marginBottom: 6 }}>
+                  {describeAsmrMetadataSave(editorConflict, locale)}
+                </div>
+                <Button size="small" disabled={editorSaving} onClick={acceptLatestField}>
+                  {t('media.asmr.useLatest')}
+                </Button>
+              </div>}
             </div>
 
             <div

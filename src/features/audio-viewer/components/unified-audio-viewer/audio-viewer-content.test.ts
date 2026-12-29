@@ -1,10 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import {
+  audioCardActivity,
   buildBareAudioCard,
   buildSingleAudioFolderContent,
   filterAudioArchiveRows,
   resolveAudioViewerMode,
 } from './audio-viewer-content';
+
+describe('audioCardActivity', () => {
+  const card = { ...buildBareAudioCard(12, 'Garden')!, mediaNodeId: 22, durationSeconds: 180 };
+  const progress = { workId: 12, itemId: 22, version: 'v', clearVersion: 0, touched: 1, anchor: { kind: 'audio' as const, seconds: 45 } };
+
+  it('uses the work and the actual track for both directories and direct files', () => {
+    expect(audioCardActivity(card, progress)).toBe(progress);
+    const direct = { ...progress, itemId: 12 };
+    expect(audioCardActivity({ ...card, mediaNodeId: 12 }, direct)).toBe(direct);
+    expect(audioCardActivity(card, { ...progress, workId: 55 })).toBeUndefined();
+    expect(audioCardActivity(card)).toBeUndefined();
+  });
+
+  it('preserves work status without advertising an unusable or replaced position', () => {
+    for (const stale of [
+      { ...progress, itemId: 21 },
+      { ...progress, anchor: { kind: 'video' as const, seconds: 30 } },
+      ...[0, NaN, 180].map(seconds => ({ ...progress, anchor: { ...progress.anchor, seconds } })),
+    ]) {
+      expect(audioCardActivity(card, stale)).toEqual({ ...stale, anchor: undefined });
+    }
+  });
+});
 
 describe('filterAudioArchiveRows', () => {
   it('retains playlist positions and card identity while matching the displayed fields', () => {

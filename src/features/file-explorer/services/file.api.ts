@@ -637,8 +637,20 @@ export interface ArchiveCardDTO {
   cardKind?: string;
   viewMeta?: string;
   coverNodeId?: number;
+  coverNode?: { id: number; type: 'file'; name: string; ext?: string; mimeType?: string; fileSize?: number; updatedAt?: string };
   mediaNodeId?: number;
+  mediaFileName?: string;
   subtitleCount?: number;
+  trackCount?: number;
+  pageCount?: number;
+  chapterCount?: number;
+  chapterIndex?: number;
+  episodeCount?: number;
+  previewItems?: { mediaNodeId: number; coverNodeId?: number }[];
+  previewCoverNodeIds?: number[];
+  imageCount?: number;
+  videoCount?: number;
+  albumCount?: number;
   durationSeconds?: number;
   resumePositionSeconds?: number;
   playbackProgressUpdatedAt?: string;
@@ -650,6 +662,41 @@ export interface ArchiveCardsPageResult {
   offset: number;
   limit: number;
   hasMore: boolean;
+}
+
+// An explicitly empty album differs from an unknown count. Invalid data
+// must not turn into a zero through Number('') or Number(false).
+function archiveCount(value: unknown) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return;
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+
+function archiveCover(value: unknown, coverId: unknown): ArchiveCardDTO['coverNode'] {
+  if (!value || typeof value !== 'object') return;
+  const item = value as Record<string, unknown>;
+  const id = archiveCount(item.id);
+  if (!id || id !== archiveCount(coverId) || item.type !== 'file' || typeof item.name !== 'string') return;
+  return {
+    id, type: 'file', name: item.name, ext: toOptionalString(item.ext),
+    mimeType: toOptionalString(item.mimeType ?? item.mime_type),
+    fileSize: archiveCount(item.fileSize ?? item.file_size),
+    updatedAt: toOptionalString(item.updatedAt ?? item.updated_at),
+  };
+}
+
+function archivePreviews(value: unknown): ArchiveCardDTO['previewItems'] {
+  if (!Array.isArray(value)) return;
+  return value.slice(0, 9).flatMap(item => {
+    const mediaNodeId = archiveCount(item?.mediaNodeId ?? item?.media_node_id);
+    if (!mediaNodeId) return [];
+    return [{ mediaNodeId, coverNodeId: archiveCount(item.coverNodeId ?? item.cover_node_id) || undefined }];
+  });
+}
+
+function comicPreviews(value: unknown) {
+  if (!Array.isArray(value)) return;
+  return value.slice(0, 3).map(archiveCount).filter((id): id is number => !!id);
 }
 
 export async function fetchArchiveCardsPage(payload: {
@@ -680,8 +727,20 @@ export async function fetchArchiveCardsPage(payload: {
       cardKind: toOptionalString(item.cardKind ?? item.card_kind),
       viewMeta: toOptionalString(item.viewMeta ?? item.view_meta),
       coverNodeId: toOptionalNumber(item.coverNodeId ?? item.cover_node_id),
+      coverNode: archiveCover(item.coverNode ?? item.cover_node, item.coverNodeId ?? item.cover_node_id),
       mediaNodeId: toOptionalNumber(item.mediaNodeId ?? item.media_node_id),
+      mediaFileName: toOptionalString(item.mediaFileName ?? item.media_file_name),
       subtitleCount: toOptionalNumber(item.subtitleCount ?? item.subtitle_count),
+      trackCount: archiveCount(item.trackCount ?? item.track_count),
+      pageCount: archiveCount(item.pageCount ?? item.page_count),
+      chapterCount: archiveCount(item.chapterCount ?? item.chapter_count),
+      chapterIndex: archiveCount(item.chapterIndex ?? item.chapter_index) || undefined,
+      episodeCount: archiveCount(item.episodeCount ?? item.episode_count),
+      previewItems: archivePreviews(item.previewItems ?? item.preview_items),
+      previewCoverNodeIds: comicPreviews(item.previewCoverNodeIds ?? item.preview_cover_node_ids),
+      imageCount: archiveCount(item.imageCount ?? item.image_count),
+      videoCount: archiveCount(item.videoCount ?? item.video_count),
+      albumCount: archiveCount(item.albumCount ?? item.album_count),
       durationSeconds: toOptionalNumber(item.durationSeconds ?? item.duration_seconds),
       resumePositionSeconds: toOptionalNumber(item.resumePositionSeconds ?? item.resume_position_seconds),
       playbackProgressUpdatedAt: toOptionalString(item.playbackProgressUpdatedAt ?? item.playback_progress_updated_at),

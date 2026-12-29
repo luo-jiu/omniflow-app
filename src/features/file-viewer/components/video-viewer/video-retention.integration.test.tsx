@@ -1,3 +1,4 @@
+import type { ActivityMark, ActivitySummary } from '@/features/personal-activity';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { viewerSessionRegistry, viewerSessionRuntime } from '../../session/viewer-session-runtime';
@@ -11,10 +12,19 @@ import { VIDEO_VIEWER_SESSION_SCHEMA_VERSION, type VideoViewerSessionSnapshot } 
 const mocks = vi.hoisted(() => ({
   getFileLink: vi.fn<() => Promise<string>>(),
   setFileUrl: vi.fn(),
+  readActivity: vi.fn<() => Promise<ActivitySummary | undefined>>(),
+  jump: vi.fn<() => ActivityMark | undefined>(),
+  consume: vi.fn(),
   readVideoNode: vi.fn<() => Promise<{ type: 'file'; viewMeta: string | null }>>(),
   readSnapshot: vi.fn<(identity: ViewerResourceKey) => Promise<ViewerSessionSnapshot<VideoViewerSessionSnapshot> | null>>(),
   changeVideoNode: vi.fn<(owner: unknown, change: unknown) => Promise<void>>(),
   requestFullscreen: vi.fn(),
+}));
+vi.mock('@/features/personal-activity', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/personal-activity')>(),
+  loadActivitySummary: mocks.readActivity,
+  useActivityJump: mocks.jump,
+  consumeActivityJump: mocks.consume,
 }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.getFileLink }));
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ setFileUrl: mocks.setFileUrl }) }));
@@ -81,9 +91,12 @@ const bridge = {
   open: vi.fn(async () => true), close: vi.fn(), play: vi.fn(), seek: vi.fn(), onClosed: vi.fn(),
   onState: (listener: typeof publishWindowState) => { publishWindowState = listener; },
 };
-async function mount(autoPlay = false) {
+async function mount(autoPlay = false, collectionId?: number) {
+  const playlist = collectionId ? { ...props.playlist, source: {
+    kind: 'video_archive_collection' as const, libraryId: props.libraryId, nodeId: collectionId,
+  } } : props.playlist;
   await act(async () => {
-    viewer = create(<VideoViewer {...props} active autoPlay={autoPlay} />, {
+    viewer = create(<VideoViewer {...props} playlist={playlist} active autoPlay={autoPlay} />, {
       createNodeMock: node => {
         if (node.props.className?.startsWith('video-shell ')) return { requestFullscreen: mocks.requestFullscreen };
         return node.props.className?.startsWith('video-element-host') ? host() : null;
@@ -94,6 +107,8 @@ async function mount(autoPlay = false) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.readSnapshot.mockResolvedValue(null);
+  mocks.readActivity.mockResolvedValue(undefined);
+  mocks.jump.mockReturnValue(undefined);
   mocks.readVideoNode.mockResolvedValue({ type: 'file', viewMeta: null });
   mocks.changeVideoNode.mockResolvedValue(undefined);
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -214,18 +229,68 @@ it('waits for a finite duration before applying the Cold position', async () => 
   expect(video.currentTime).toBe(30);
 });
 
-it.each([false, true])('respects manual playback while remote progress is still loading (interacted %s)', async interacted => {
+it.each([false, true])('respects manual playback while personal progress is still loading (interacted %s)', async interacted => {
   let finish!: () => void;
-  mocks.readVideoNode.mockReturnValue(new Promise(resolve => {
-    finish = () => resolve({ type: 'file', viewMeta: JSON.stringify({
-      __omniflowViewerStateV1: { videoPlayer: { currentTime: 77, duration: 120 } },
-    }) });
+  mocks.readActivity.mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ workId: 23, itemId: 23, version: 'v1', clearVersion: 0, anchor: { kind: 'video', seconds: 77 } });
   }));
   await mount();
   loadMetadata();
   if (interacted) act(() => viewer.root.findByType(MediaPlaybackControls).props.onToggle());
   await act(async () => finish());
   expect(video.currentTime).toBe(interacted ? 12 : 77);
+});
+
+it('restores the actual episode projection under its original collection, independent of playlist order', async () => {
+  mocks.readActivity.mockResolvedValue({ workId: 23, itemId: 23, version: 'v1', clearVersion: 0,
+    anchor: { kind: 'video', index: 5, seconds: 34.25 } });
+  await mount(false, 19);
+  loadMetadata();
+  expect(mocks.readActivity).toHaveBeenCalledWith(602, 23, 19);
+  expect(video.currentTime).toBe(34.25);
+});
+
+it('never imports shared video position, even when no personal record is available', async () => {
+  mocks.readVideoNode.mockResolvedValue({ type: 'file', viewMeta: JSON.stringify({
+    __omniflowViewerStateV1: { videoPlayer: { currentTime: 77, duration: 120 } },
+  }) });
+  await mount();
+  loadMetadata();
+  expect(video.currentTime).toBe(12);
+});
+
+it.each([{ clearVersion: 1 }, { generation: 2 }])('a cleared record overrides a device snapshot (%j)', async cleared => {
+  mocks.readActivity.mockResolvedValue({ workId: 23, version: 'v1', clearVersion: 0, ...cleared });
+  const finish = delayColdSnapshot();
+  await mount();
+  loadMetadata();
+  await finish();
+  expect(video.currentTime).toBe(0);
+});
+
+it('locates a mark in its original episode without autoplay, shared writes or resume seeks', async () => {
+  const mark: ActivityMark = { id: 3, revision: 4, workId: 19, itemId: 23, version: 'v1', anchor: { kind: 'video', seconds: 9.125 } };
+  mocks.jump.mockReturnValue(mark);
+  mocks.consume.mockImplementation(() => mocks.jump.mockReturnValue(undefined));
+  await mount(true);
+  loadMetadata();
+  expect(mocks.consume).toHaveBeenCalledWith(mark);
+  expect(video.currentTime).toBe(9.125);
+  expect(video.play).not.toHaveBeenCalled();
+  expect(mocks.changeVideoNode).not.toHaveBeenCalled();
+});
+
+it('opens another marked episode by ID without autoplay and leaves its seek to the destination viewer', async () => {
+  const mark: ActivityMark = { id: 3, revision: 4, workId: 19, itemId: 24, version: 'v1',
+    anchor: { kind: 'video', index: 1, seconds: 9.125 } };
+  mocks.jump.mockReturnValue(mark);
+  mocks.getFileLink.mockResolvedValueOnce('https://test.invalid/episode-24');
+  await mount(false, 19);
+  expect(mocks.setFileUrl).toHaveBeenCalledTimes(1);
+  expect(mocks.setFileUrl).toHaveBeenCalledWith('https://test.invalid/episode-24', 'Two', 'video', 24,
+    expect.objectContaining({ videoAutoPlay: false, videoPlaylist: expect.objectContaining({ id: 'series' }) }));
+  expect(mocks.consume).not.toHaveBeenCalled();
+  expect(video.play).not.toHaveBeenCalled();
 });
 
 it('keeps the native window position when the Cold read finishes after returning', async () => {
@@ -255,9 +320,7 @@ it.each([false, true])('returns from a native window with its latest time and pl
   });
   act(() => publishWindowState({ currentTime: 54, duration: 120, isPlaying }));
   act(() => viewer.unmount());
-  expect(mocks.changeVideoNode).toHaveBeenLastCalledWith(expect.anything(), {
-    progress: expect.objectContaining({ currentTime: 54 }),
-  });
+  expect(mocks.changeVideoNode).not.toHaveBeenCalled();
   publishWindowState({ currentTime: 72, duration: 120, isPlaying });
   await mount(true);
   act(() => {
@@ -400,20 +463,14 @@ it('pins pending autoplay until the browser has accepted playback, then follows 
   expect(pins()).toEqual(['busy']);
 });
 
-it('flushes a final seek during an earlier write without scheduling work after reclamation', async () => {
-  let complete!: () => void;
-  mocks.changeVideoNode.mockImplementationOnce(() => new Promise<void>(resolve => { complete = resolve; }));
+it('never publishes seeks or pauses to shared metadata on exit', async () => {
   await mount();
-  act(() => viewer.update(<VideoViewer {...props} active={false} />));
-  expect(mocks.changeVideoNode).toHaveBeenCalledOnce();
+  loadMetadata();
   video.currentTime = 37;
+  act(() => { video.dispatchEvent(new Event('timeupdate')); });
+  act(() => viewer.update(<VideoViewer {...props} active={false} />));
   act(() => viewer.unmount());
-  vi.mocked(window.setTimeout).mockClear();
-  await act(async () => complete());
-  expect(mocks.changeVideoNode).toHaveBeenLastCalledWith(expect.anything(), {
-    progress: expect.objectContaining({ currentTime: 37 }),
-  });
-  expect(window.setTimeout).not.toHaveBeenCalled();
+  expect(mocks.changeVideoNode).not.toHaveBeenCalled();
 });
 
 it('plays local streams outside a library without reading or saving node state and reports decode failures', async () => {

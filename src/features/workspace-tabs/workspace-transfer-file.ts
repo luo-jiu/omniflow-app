@@ -3,6 +3,7 @@ import { defaultViewerId, resolveViewerContribution } from '@/features/file-view
 import type { ViewerResourceKey } from '@/features/file-viewer/session/viewer-session.types';
 import { viewerSessionRegistry, viewerSessionRuntime } from '@/features/file-viewer/session/viewer-session-runtime';
 import { getViewerSessionPolicy } from '@/features/file-viewer/session/viewer-session-policies';
+import { queueMediaSession } from '@/features/file-viewer/services/media-activity';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
 import { isBuiltInViewerId, resourceViewerId } from '@/shared/viewer-contribution-id';
@@ -41,7 +42,8 @@ export function describeTransferFile(tab: FileViewerTab | undefined) {
     artist: audio.artist, album: audio.album, coverNodeId: audio.coverNodeId,
   } : undefined;
   if (paused && /^(?:blob|data):/i.test(paused.src)) return blocked('此音轨仅在原窗口可用');
-  if (video.libraryId === tab.libraryId && video.tabId === tab.id && (video.isPlaying || video.hostMode !== 'inline'))
+  const ownsVideo = video.libraryId === tab.libraryId && video.tabId === tab.id;
+  if (ownsVideo && (video.isPlaying || video.hostMode !== 'inline'))
     return blocked('请先暂停视频并收起浮窗');
   const session = viewerSessionRegistry.getTabTransferSession(tab.libraryId, tab.id);
   if (session?.blocked) return blocked(session.blocked);
@@ -49,7 +51,9 @@ export function describeTransferFile(tab: FileViewerTab | undefined) {
     return blocked('请待预览加载完成后再移动');
   return { reason: null, capture(): TransferredFile | null {
     const snapshot = session?.capture() ?? null;
-    return session && !snapshot ? null : { tab, snapshot, audio: paused };
+    const mediaSession = paused ? globalAudioPlayer.captureMediaSession()
+      : ownsVideo ? floatingVideoService.captureMediaSession() : undefined;
+    return session && !snapshot ? null : { tab, snapshot, audio: paused, mediaSession };
   } };
 }
 
@@ -71,13 +75,18 @@ export function canReceiveTransferFile(file: TransferredFile, target: Destinatio
       && matchesViewer(snapshot.identity, kind)));
 }
 
-export function receiveTransferFile({ tab, snapshot, audio }: TransferredFile, { files }: Destination) {
+export function receiveTransferFile({ tab, snapshot, audio, mediaSession }: TransferredFile, { files }: Destination) {
+  if (mediaSession && mediaSession.libraryId === tab.libraryId) queueMediaSession(tab.id, mediaSession);
   if (snapshot) {
     viewerSessionRuntime.prepareResource(snapshot.identity, 0);
     viewerSessionRegistry.writeSnapshot(snapshot);
   }
   if (audio) {
-    globalAudioPlayer.ensureSource(audio.src, audio.trackName, { ...audio, tabId: tab.id, libraryId: tab.libraryId });
+    const activity = mediaSession?.kind === 'audio' && mediaSession.libraryId === tab.libraryId
+      && mediaSession.itemId === audio.sourceNodeId ? {
+        kind: mediaSession.kind, libraryId: mediaSession.libraryId, workId: mediaSession.workId, itemId: mediaSession.itemId,
+      } : undefined;
+    globalAudioPlayer.ensureSource(audio.src, audio.trackName, { ...audio, tabId: tab.id, libraryId: tab.libraryId, activity });
     globalAudioPlayer.seekTo(audio.currentTime);
   }
   files.setFileUrl(tab.fileUrl, tab.fileName, tab.fileType, tab.nodeId, {

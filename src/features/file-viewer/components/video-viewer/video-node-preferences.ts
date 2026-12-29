@@ -3,7 +3,6 @@ import { fetchNodeDetailById, updateNodeConfig, type NodeDetailDTO } from '@/fea
 import { createUserViewerAccountScope } from '@/features/file-viewer/session/viewer-session-identity';
 import { IpcRequestError } from '@/service/request/ipcRequest';
 import { auth } from '@/utils/auth';
-import type { VideoPlaybackProgress } from './video-viewer-session';
 
 const VIEWER_STATE = '__omniflowViewerStateV1';
 const LEGACY_VIEWER_STATE = '__omniflow_viewer_state_v1';
@@ -18,8 +17,7 @@ export interface VideoSubtitlePreferencePatch {
 }
 
 interface VideoStateChange {
-  progress?: VideoPlaybackProgress;
-  subtitles?: VideoSubtitlePreferencePatch;
+  subtitles: VideoSubtitlePreferencePatch;
   removeSourceIf?: number;
 }
 
@@ -63,16 +61,13 @@ export function mergeVideoStateChange(raw: string | null | undefined, change: Vi
   const meta = parseMeta(raw);
   const { viewer, video } = videoState(meta);
   const before = JSON.stringify(video);
-  if (change.progress) Object.assign(video, change.progress);
-  if (change.subtitles) {
-    const subtitles = { ...object(video.subtitles) };
-    if (change.removeSourceIf !== undefined && subtitles.sourceNodeId !== change.removeSourceIf) return;
-    Object.assign(subtitles, change.subtitles);
-    if (subtitles.sourceNodeId === null) delete subtitles.sourceNodeId;
-    if (subtitles.embeddedTrackIndex === null) delete subtitles.embeddedTrackIndex;
-    if (Object.keys(subtitles).length) video.subtitles = subtitles;
-    else delete video.subtitles;
-  }
+  const subtitles = { ...object(video.subtitles) };
+  if (change.removeSourceIf !== undefined && subtitles.sourceNodeId !== change.removeSourceIf) return;
+  Object.assign(subtitles, change.subtitles);
+  if (subtitles.sourceNodeId === null) delete subtitles.sourceNodeId;
+  if (subtitles.embeddedTrackIndex === null) delete subtitles.embeddedTrackIndex;
+  if (Object.keys(subtitles).length) video.subtitles = subtitles;
+  else delete video.subtitles;
   if (JSON.stringify(video) === before) return;
   delete viewer.video_player;
   delete meta[LEGACY_VIEWER_STATE];
@@ -96,7 +91,7 @@ async function readNode(owner: VideoNodeOwner) {
   return node;
 }
 
-/** An immediate reopen waits for the previous edit; progress and subtitles can share the opening read. */
+/** An immediate reopen waits for the previous edit; cover and subtitles can share the opening read. */
 export function readVideoNode(owner: VideoNodeOwner): Promise<NodeDetailDTO> {
   const key = JSON.stringify(owner);
   const existing = reads.get(key);
@@ -114,7 +109,7 @@ export function changeVideoNode(owner: VideoNodeOwner, change: VideoStateChange)
   const request = Promise.resolve(writes.get(key)).catch(() => {}).then(async () => {
     for (let attempt = 0; ; attempt++) {
       const node = await readNode(owner);
-      if (!node.updatedAt || (change.subtitles && node.type !== 'file')) throw new Error('Cannot verify video node version');
+      if (!node.updatedAt || node.type !== 'file') throw new Error('Cannot verify video node version');
       const viewMeta = mergeVideoStateChange(node.viewMeta, change);
       if (viewMeta === undefined) return;
       try {

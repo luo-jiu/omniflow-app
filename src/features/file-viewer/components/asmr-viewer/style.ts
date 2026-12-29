@@ -130,46 +130,40 @@ export const AsmrViewerWrapper = styled.div`
     min-height: 15px;
   }
 
-  .meta-divider {
-    width: 100%;
-    height: 1px;
-    background: color-mix(in srgb, var(--semi-color-border) 88%, transparent);
-  }
-
-  .tag-list {
+  .work-activity {
+    min-width: 0;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    font-size: 13px;
+    line-height: 19px;
+    font-variant-numeric: tabular-nums;
   }
 
-  .tag-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: auto;
-    padding: 1px 7px;
-    border-radius: 999px;
-    border: 1px solid transparent;
+  .work-resume {
+    padding: 3px 0;
+    border: 0;
+    max-width: 100%;
+    text-align: left;
+    background: transparent;
+    color: var(--app-accent);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+  }
+
+  .work-resume:hover { text-decoration: underline; }
+  .work-resume:focus-visible { outline: 2px solid var(--app-accent); }
+
+  .resume-track, .work-details {
+    max-width: 100%;
     font-size: 12px;
-    font-weight: 700;
-    line-height: 1.1;
+    line-height: 18px;
+    color: var(--app-text-secondary);
     white-space: nowrap;
-    max-width: min(520px, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .tag-pill.fallback {
-    color: var(--semi-color-text-0);
-    background: color-mix(in srgb, var(--semi-color-fill-0) 90%, transparent);
-    border-color: var(--semi-color-border);
-  }
-
-  .tag-empty {
-    color: var(--semi-color-text-2);
-    font-size: 11px;
   }
 
   .bottom-section {
@@ -301,7 +295,7 @@ export const AsmrViewerWrapper = styled.div`
   .row {
     ${stripedListRowStyles}
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 36px minmax(0, 62px) minmax(max-content, 74px);
+    grid-template-columns: minmax(0, 1fr) 36px min(24%, 134px) minmax(0, 62px) minmax(max-content, 74px);
     align-items: center;
     gap: 8px;
     padding-inline: 10px;
@@ -324,6 +318,36 @@ export const AsmrViewerWrapper = styled.div`
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .row-track {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .track-position {
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .track-position.compact { display: none; }
+
+  @container asmr-viewer (max-width: 470px) {
+    .cover-panel { width: 40%; }
+    .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .meta-panel { gap: 3px; }
+    .list-shell { --striped-list-row-height: 42px; }
+    .row { grid-template-columns: minmax(0, 1fr) 36px auto; }
+    .row .row-type, .track-position.wide { display: none; }
+    .track-position.compact { display: block; text-align: left; }
   }
 
   .row-name {
@@ -657,7 +681,7 @@ export const AsmrViewerWrapper = styled.div`
     white-space: nowrap;
   }
 
-  @container asmr-viewer (max-width: 760px) {
+  @container asmr-viewer (max-width: 820px) {
     &[data-player-active='true'] .list-shell {
       --striped-list-end-padding: 154px;
     }

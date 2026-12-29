@@ -1,3 +1,4 @@
+import { activityMenuItems, type ActivitySummary } from '@/features/personal-activity';
 import { useCallback, useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
@@ -14,12 +15,14 @@ import type { AudioArchiveCard } from './audio-viewer-content';
 export function useAudioCardMenu({
   enabled,
   resourceScope,
+  summaries,
   libraryId,
   isPlaying,
   onPlaybackChange,
 }: {
   enabled: boolean;
   resourceScope: object;
+  summaries?: ReadonlyMap<number, ActivitySummary>;
   libraryId: number | null;
   isPlaying: (card: AudioArchiveCard) => boolean;
   onPlaybackChange: (card: AudioArchiveCard, playing: boolean) => void | Promise<void>;
@@ -71,8 +74,9 @@ export function useAudioCardMenu({
       locate: { key: 'locate', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
       download: downloadTrack,
       labels: fileLabelMenuItems(libraryId, card.id, card.sourceTitle ?? card.title),
+      activity: summaries && activityMenuItems(libraryId, card.id, summaries.get(card.id), t),
     }));
-  }, [download, enabled, fileLabelMenuItems, isPlaying, libraryId, onPlaybackChange, openMenu, showNodeProperties, t, translate]);
+  }, [download, enabled, fileLabelMenuItems, summaries, isPlaying, libraryId, onPlaybackChange, openMenu, showNodeProperties, t, translate]);
 
   return { open, close: closeMenu, fallback };
 }

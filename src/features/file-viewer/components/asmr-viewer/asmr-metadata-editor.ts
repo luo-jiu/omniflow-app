@@ -1,27 +1,42 @@
+import { readEditableNodeViewMeta } from '@/features/file-explorer/services/node-view-meta';
 import { fetchNodeDetailById, renameNode, updateNodeConfig } from '@/features/file-explorer/services/file.api';
-import { updateNodeTags } from '@/features/tag-management/services/tag.api';
+import { captureLibraryWindowScope, publishLibraryWindowChange } from '@/service/library-window-changes';
 import { IpcRequestError } from '@/service/request/ipcRequest';
+import type { AsmrViewMetaPayload } from './asmr-viewer-session';
 
 export interface AsmrMetadataDraft {
   name: string;
   sn: string;
   coverNodeId: number | null;
-  tagIds: number[];
 }
 
 export interface AsmrMetadataSaveResult {
   status: 'saved' | 'failed' | 'partial' | 'unknown';
   baseline: AsmrMetadataDraft;
-  savedFields: Array<'name' | 'serialNumber' | 'cover' | 'tags'>;
+  savedFields: Array<'name' | 'serialNumber' | 'cover'>;
   affectedParentIds: number[];
+  conflict?: { field: 'serialNumber'; latest: string } | { field: 'cover'; latest: number | null };
   error?: unknown;
+}
+
+// Use the same display values when opening the editor and comparing a fresh
+// read. The separate lossless parser below owns the actual write payload.
+export function readAsmrFields(raw?: string | null): Pick<AsmrMetadataDraft, 'sn' | 'coverNodeId'> {
+  let meta: AsmrViewMetaPayload = {};
+  try {
+    const value = raw && JSON.parse(raw);
+    if (value && typeof value === 'object' && !Array.isArray(value)) meta = value;
+  } catch {
+    // An unreadable projection can still be viewed. The writer rejects it.
+  }
+  const id = Number(meta.coverNodeId);
+  return { sn: String(meta.sn || '').trim(), coverNodeId: Number.isFinite(id) && id > 0 ? id : null };
 }
 
 interface Dependencies {
   readNode?: typeof fetchNodeDetailById;
   rename?: typeof renameNode;
   updateConfig?: typeof updateNodeConfig;
-  updateTags?: typeof updateNodeTags;
   assertCurrent?: () => void;
 }
 
@@ -30,38 +45,44 @@ export async function saveAsmrMetadata(
   libraryId: number, nodeId: number, baseline: AsmrMetadataDraft, desired: AsmrMetadataDraft,
   deps: Dependencies = {},
 ): Promise<AsmrMetadataSaveResult> {
-  let current = { ...baseline, tagIds: [...baseline.tagIds] };
+  const windowScope = captureLibraryWindowScope(libraryId);
+  let current = { ...baseline };
   const savedFields: AsmrMetadataSaveResult['savedFields'] = [];
   const affectedParentIds = new Set<number>([nodeId]);
   let dispatched = false;
   try {
-    const previousIds = new Set(baseline.tagIds);
-    const selectedIds = new Set(desired.tagIds);
-    const addTagIds = [...selectedIds].filter(id => !previousIds.has(id));
-    const removeTagIds = [...previousIds].filter(id => !selectedIds.has(id));
-    if (addTagIds.length > 100 || removeTagIds.length > 100) throw new Error('一次最多增加或移除 100 个标签');
-    const snChanged = desired.sn !== baseline.sn;
-    const coverChanged = desired.coverNodeId !== baseline.coverNodeId;
-    if (snChanged || coverChanged) {
+    // 编号和封面分步提交。每一步都读取最新版本，以便部分成功后只重试剩余字段。
+    for (const field of ['sn', 'coverNodeId'] as const) {
+      if (desired[field] === baseline[field]) continue;
       deps.assertCurrent?.();
       const fresh = await (deps.readNode || fetchNodeDetailById)(nodeId);
       deps.assertCurrent?.();
       if (fresh.id !== nodeId || fresh.libraryId !== libraryId || fresh.type !== 'dir' || !fresh.updatedAt) {
         throw new Error('无法确认集合当前版本，请重新打开编辑');
       }
-      const meta: Record<string, unknown> = fresh.viewMeta ? JSON.parse(fresh.viewMeta) : {};
-      if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new Error('集合元信息格式异常');
-      // 标签关系单独增量更新；其余未编辑字段来自刚读取的最新版本。
-      delete meta.tagIds;
-      if (snChanged) { if (desired.sn) meta.sn = desired.sn; else delete meta.sn; }
-      if (coverChanged) { if (desired.coverNodeId) meta.coverNodeId = desired.coverNodeId; else delete meta.coverNodeId; }
+      const meta = readEditableNodeViewMeta(fresh.viewMeta);
+      const latest = readAsmrFields(fresh.viewMeta);
+      if (latest[field] === desired[field]) {
+        // A peer already committed this value. It is no longer an outstanding edit.
+        current = { ...current, [field]: desired[field] };
+        continue;
+      }
+      if (latest[field] !== baseline[field]) {
+        return {
+          status: savedFields.length ? 'partial' : 'failed',
+          baseline: current, savedFields, affectedParentIds: [...affectedParentIds],
+          conflict: field === 'sn' ? { field: 'serialNumber', latest: latest.sn }
+            : { field: 'cover', latest: latest.coverNodeId },
+        };
+      }
+      if (desired[field]) meta[field] = desired[field];
+      else delete meta[field];
       dispatched = true;
       await (deps.updateConfig || updateNodeConfig)({ id: nodeId, libraryId, expectedUpdatedAt: fresh.updatedAt,
         viewMeta: JSON.stringify(meta) });
       dispatched = false;
-      current = { ...current, sn: desired.sn, coverNodeId: desired.coverNodeId };
-      if (snChanged) savedFields.push('serialNumber');
-      if (coverChanged) savedFields.push('cover');
+      current = { ...current, [field]: desired[field] };
+      savedFields.push(field === 'sn' ? 'serialNumber' : 'cover');
       if (fresh.parentId > 0) affectedParentIds.add(fresh.parentId);
     }
     if (desired.name !== baseline.name) {
@@ -72,23 +93,11 @@ export async function saveAsmrMetadata(
         throw new Error('集合名称已变化，请重新打开编辑');
       }
       dispatched = true;
-      await (deps.rename || renameNode)({ id: nodeId, name: desired.name });
+      await (deps.rename || renameNode)({ id: nodeId, libraryId, name: desired.name });
       dispatched = false;
       current = { ...current, name: desired.name };
       savedFields.push('name');
       if (fresh.parentId > 0) affectedParentIds.add(fresh.parentId);
-    }
-    if (addTagIds.length || removeTagIds.length) {
-      deps.assertCurrent?.();
-      dispatched = true;
-      const state = await (deps.updateTags || updateNodeTags)(nodeId, { libraryId, addTagIds, removeTagIds });
-      if (state.nodeId !== nodeId || state.libraryId !== libraryId || state.dryRun !== false) {
-        throw new Error('标签保存回执异常');
-      }
-      dispatched = false;
-      current = { ...current, tagIds: state.tagIds };
-      savedFields.push('tags');
-      state.affectedParentIds.forEach(id => affectedParentIds.add(id));
     }
     return { status: 'saved', baseline: current, savedFields, affectedParentIds: [...affectedParentIds] };
   } catch (error) {
@@ -97,5 +106,10 @@ export async function saveAsmrMetadata(
     const unknown = dispatched && !rejected;
     const status = unknown ? 'unknown' : savedFields.length ? 'partial' : 'failed';
     return { status, baseline: current, savedFields, affectedParentIds: [...affectedParentIds], error };
+  } finally {
+    // 改名由 renameNode 通知。仅在编辑器里广播编号和封面，避免播放进度写入触发跨窗刷新。
+    if (savedFields.length && !savedFields.includes('name')) {
+      publishLibraryWindowChange(windowScope, { kind: 'metadata', nodeId });
+    }
   }
 }

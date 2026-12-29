@@ -42,15 +42,19 @@ export const AudioCover: React.FC<{
   title: string;
   className?: string;
   showPlaceholder?: boolean;
-}> = ({ coverUrl, title, className, showPlaceholder = true }) => (
-  <CoverFrame className={`audio-cover ${coverUrl ? '' : 'is-empty'} ${className || ''}`}>
-    {coverUrl ? (
-      <img src={coverUrl} alt={title} draggable={false} />
-    ) : showPlaceholder ? (
-      <IconMusic />
-    ) : null}
-  </CoverFrame>
-);
+}> = ({ coverUrl, title, className, showPlaceholder = true }) => {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const src = coverUrl && coverUrl !== failedUrl ? coverUrl : undefined;
+  return (
+    <CoverFrame className={`audio-cover ${src ? '' : 'is-empty'} ${className || ''}`}>
+      {src ? (
+        <img src={src} alt={title} draggable={false} onError={() => setFailedUrl(src)} />
+      ) : showPlaceholder ? (
+        <IconMusic />
+      ) : null}
+    </CoverFrame>
+  );
+};
 
 export const AudioPlayerBrief: React.FC<{
   archiveMode: boolean;

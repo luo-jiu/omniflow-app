@@ -188,18 +188,18 @@ it('keeps the stored source after a temporary server failure', async () => {
   expect(api.update).not.toHaveBeenCalled();
 });
 
-it('merges progress with other settings using the latest node version after a concurrent write', async () => {
+it('merges subtitle changes with other settings using the latest node version after a concurrent write', async () => {
   setPref({ sourceNodeId: 12 });
   api.update.mockImplementationOnce(async () => {
     setPref({ sourceNodeId: 12, bottomOffset: 88 });
     nodes.get(10)!.updatedAt = '11';
     throw new IpcRequestError('Changed', 409);
   });
-  await changeVideoNode(owner, { progress: { currentTime: 16, duration: 21, updatedAt: 'now' } });
+  await changeVideoNode(owner, { subtitles: { fontSize: 36 } });
   await changeVideoNode(owner, { subtitles: { sourceNodeId: null }, removeSourceIf: 11 });
   expect(api.update).toHaveBeenCalledTimes(2);
   expect(JSON.parse(nodes.get(10)!.viewMeta!)).toMatchObject({ unrelated: 1, __omniflowViewerStateV1: {
-    image: { zoom: 2 }, videoPlayer: { currentTime: 16, duration: 21, subtitles: { sourceNodeId: 12, bottomOffset: 88 } },
+    image: { zoom: 2 }, videoPlayer: { duration: 20, subtitles: { sourceNodeId: 12, bottomOffset: 88, fontSize: 36 } },
   } });
 });
 

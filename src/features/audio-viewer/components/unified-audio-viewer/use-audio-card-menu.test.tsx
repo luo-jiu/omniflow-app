@@ -6,6 +6,9 @@ import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import { getFileLabelPresetAction } from '@/shared/file-label-presets';
 import type { AppLocale } from '@/shared/i18n/locale';
 import { I18nProvider } from '@/shared/i18n/react';
+import * as activityApi from '@/features/personal-activity/services/activity.api';
+import * as activityStore from '@/features/personal-activity/services/activity-store';
+import type { ActivitySummary } from '@/features/personal-activity/types';
 import type { AudioArchiveCard } from './audio-viewer-content';
 import { useAudioCardMenu } from './use-audio-card-menu';
 
@@ -43,7 +46,7 @@ const event = {
   type: 'contextmenu', clientX: 21, clientY: 34, preventDefault: vi.fn(), stopPropagation: vi.fn(),
 } as unknown as React.MouseEvent;
 
-function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker) {
+function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker, summaries?: ReadonlyMap<number, ActivitySummary>) {
   let menu!: ReturnType<typeof useAudioCardMenu>;
   let view!: TestRenderer.ReactTestRenderer;
   let locale: AppLocale = 'zh-CN';
@@ -51,7 +54,7 @@ function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker) {
   const onPlaybackChange = vi.fn();
   const resourceScope = {};
   function Probe({ enabled = true }: { enabled?: boolean }) {
-    menu = useAudioCardMenu({ enabled, resourceScope, libraryId: 3, isPlaying: () => playing, onPlaybackChange });
+    menu = useAudioCardMenu({ enabled, resourceScope, summaries, libraryId: 3, isPlaying: () => playing, onPlaybackChange });
     return null;
   }
   const render = (enabled = true) => <I18nProvider locale={locale}>
@@ -82,6 +85,28 @@ function nextNativeSelection() {
 beforeEach(() => vi.resetAllMocks());
 
 describe('music row context menu', () => {
+  it('corrects the work, independent of the audio file used for playback and download', async () => {
+    const scope = vi.spyOn(activityApi, 'activityScope').mockReturnValue('fixture');
+    const control = vi.spyOn(activityStore, 'controlActivity').mockResolvedValue({ enabled: true, generation: 0 });
+    const summaries = new Map([[card.id, { workId: card.id, itemId: card.mediaNodeId, version: 'v', clearVersion: 0, completed: true }]]);
+    const menu = mountMenu(undefined, summaries);
+    try {
+      const session = nextNativeSelection();
+      menu.open();
+      expect(mocks.openNativeMenu.mock.lastCall?.[0].items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ key: 'activity-completion', label: '取消完成' }),
+        expect.objectContaining({ key: 'activity-clear', label: '清除我的使用记录' }),
+      ]));
+      await session.select('activity-completion');
+      expect(control).toHaveBeenCalledWith(3, 'uncomplete', card.id);
+      expect(menu.onPlaybackChange).not.toHaveBeenCalled();
+    } finally {
+      menu.unmount();
+      control.mockRestore();
+      scope.mockRestore();
+    }
+  });
+
   it('reopens with the current language and dispatches native playback by id', async () => {
     const menu = mountMenu({ libraryId: 3, open: vi.fn() });
     const chinese = nextNativeSelection();

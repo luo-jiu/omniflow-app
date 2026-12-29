@@ -1,9 +1,12 @@
+import type { MediaActivitySource } from './media-activity';
+
 export type AudioRepeatMode = 'order' | 'list-loop' | 'single-loop' | 'random';
 
 export interface AudioPlaylist {
   tracks: ReadonlyArray<{
     nodeId: number;
     cardNodeId?: number;
+    activity?: MediaActivitySource;
     title: string;
     artist?: string;
     album?: string;

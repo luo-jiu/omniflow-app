@@ -122,6 +122,7 @@ export function useGlobalAudioPlayback({
   // hook 不再暴露组件层主动 clear 的能力。
 
   return useMemo(() => ({
+    restorePosition: globalAudioPlayer.restorePosition,
     adjustVolumeBy,
     beginPlaybackRequest,
     cancelPlaybackRequest,

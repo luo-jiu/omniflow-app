@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useViewerTranslator } from '@/features/file-viewer/components/useViewerTranslator';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { MediaActivitySource } from '@/features/file-viewer/services/media-activity';
+import { loadMediaResume, type MediaPosition } from '@/features/file-viewer/services/media-resume';
 import { Toast } from '@douyinfe/semi-ui';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
-import type { AudioTrackPresentation } from '@/features/file-viewer/services/global-audio-player';
+import type { AudioTrackPresentation, GlobalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import { AUDIO_LINK_EXPIRY_MINUTES, type AudioArchiveCard } from './audio-viewer-content';
 
+export function audioActivitySource(libraryId: number | null, card: AudioArchiveCard): MediaActivitySource | undefined {
+  if (!libraryId) return;
+  return { libraryId, itemId: card.mediaNodeId || card.id, workId: card.id, kind: 'audio', totalItems: 1 };
+}
+
 interface UseAudioCardPlaybackOptions {
+  restorePosition: GlobalAudioPlayer['restorePosition'];
   presentation?: AudioTrackPresentation;
   audioOwnerKey: string | null;
   bareAudioMode: boolean;
@@ -36,6 +46,7 @@ interface UseAudioCardPlaybackOptions {
 
 export function useAudioCardPlayback({
   audioOwnerKey,
+  restorePosition,
   presentation,
   bareAudioMode,
   beginPlaybackRequest,
@@ -50,6 +61,7 @@ export function useAudioCardPlayback({
   play,
   seekTo,
 }: UseAudioCardPlaybackOptions) {
+  const { translate } = useViewerTranslator();
   const activeRequestIdRef = useRef<number | null>(null);
 
   const cancelPendingPlayback = useCallback(() => {
@@ -70,10 +82,10 @@ export function useAudioCardPlayback({
 
   const playCard = useCallback(async (
     card: AudioArchiveCard,
-    options: { restart?: boolean; automatic?: boolean } = {},
+    options: { restart?: boolean; automatic?: boolean; locate?: MediaPosition } = {},
   ): Promise<boolean> => {
     if (!libraryId || !audioOwnerKey) {
-      Toast.error('当前库参数异常');
+      Toast.error(translate('activity-media.playFailed'));
       return false;
     }
     const requestId = beginPlaybackRequest();
@@ -81,10 +93,13 @@ export function useAudioCardPlayback({
     onPendingChange(true);
 
     try {
-      const nextUrl = bareAudioMode
-        ? fileUrl
-        : await getFileLink(card.mediaNodeId || card.id, libraryId, AUDIO_LINK_EXPIRY_MINUTES);
-      if (!nextUrl) throw new Error('未获取到音频访问链接');
+      const activity = audioActivitySource(libraryId, card);
+      const restart = options.restart || options.automatic;
+      const [nextUrl, position] = await Promise.all([
+        bareAudioMode ? fileUrl : getFileLink(card.mediaNodeId || card.id, libraryId, AUDIO_LINK_EXPIRY_MINUTES),
+        options.locate ?? (restart ? undefined : loadMediaResume(activity, 'work')),
+      ]);
+      if (!nextUrl) throw new Error(translate('media.download.fileLinkMissing'));
       if (!isPlaybackRequestCurrent(requestId)) return false;
 
       const claimed = ensureSource(
@@ -94,14 +109,23 @@ export function useAudioCardPlayback({
         card.mediaNodeId || card.id,
         requestId,
         {
-          ...presentation, artist: card.artist, album: card.album ?? presentation?.album,
+          ...presentation, activity, artist: card.artist, album: card.album ?? presentation?.album,
           cardNodeId: card.id, coverNodeId: card.coverNodeId,
         },
       );
       if (!claimed) return false;
-      if (options.restart) seekTo(0);
-      const started = await play(requestId);
-      if (!started || !isPlaybackRequestCurrent(requestId)) return false;
+      if (position) {
+        const status = await restorePosition(requestId, position, !!options.locate);
+        if (status === 'stale') return false;
+        if (status === 'invalid' && options.locate) {
+          Toast.error(translate('activity-media.unavailable'));
+          return false;
+        }
+      } else if (restart) seekTo(0);
+      if (options.locate === undefined) {
+        const started = await play(requestId);
+        if (!started || !isPlaybackRequestCurrent(requestId)) return false;
+      }
 
       onStarted({
         card,
@@ -113,7 +137,7 @@ export function useAudioCardPlayback({
     } catch (error: any) {
       if (!isPlaybackRequestCurrent(requestId)) return false;
       runtimeLogger.error('播放音频失败:', error);
-      Toast.error(error?.message || '播放音频失败');
+      Toast.error(localizeApiError(error, translate, translate('activity-media.playFailed')));
       return false;
     } finally {
       if (activeRequestIdRef.current === requestId) {
@@ -134,16 +158,13 @@ export function useAudioCardPlayback({
     onStarted,
     play,
     presentation,
+    restorePosition,
     seekTo,
+    translate,
   ]);
-
-  const restartCard = useCallback((card: AudioArchiveCard) => (
-    playCard(card, { restart: true })
-  ), [playCard]);
 
   return {
     cancelPendingPlayback,
     playCard,
-    restartCard,
   };
 }

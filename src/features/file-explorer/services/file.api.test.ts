@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { destinationFolderCreator } from './destination-folder';
 import { subscribeLibraryNodesMutated } from './node-mutation-events';
-import { updateNodeFileContent } from './file.api';
+import { fetchArchiveCardsPage, updateNodeFileContent } from './file.api';
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), capture: vi.fn(), publish: vi.fn(), clear: vi.fn(), dispatch: vi.fn() }));
 vi.mock('@/config/api', () => ({ API_CONFIG: { BASE_URL: 'https://fixture.invalid/api' } }));
@@ -121,4 +121,50 @@ it('creates a destination directory strictly under the selected parent and publi
   } finally {
     unsubscribe();
   }
+});
+
+it('gets independent ASMR facts in the archive page without probing individual units', async () => {
+  mocks.fetch.mockResolvedValue({ status: 200, body: { code: '0', data: { items: [
+    { id: 31, name: '海岸', trackCount: 6, durationSeconds: 3240 },
+    { id: 32, name: '夜风', track_count: 2 },
+    { id: 33, name: '落雨' },
+  ], total: 3 } } });
+  const page = await fetchArchiveCardsPage({ nodeId: 9, libraryId: 3, builtInType: 'ASMR' });
+  expect(page.items.map(item => [item.trackCount, item.durationSeconds])).toEqual([
+    [6, 3240], [2, undefined], [undefined, undefined],
+  ]);
+  expect(mocks.fetch).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['COMIC', { cardKind: 'collection', chapterCount: 124, previewCoverNodeIds: [501, 502] }],
+  ['COMIC', { cardKind: 'media', pageCount: 163, chapterIndex: 122 }],
+  ['GALLERY', { cardKind: 'collection', albumCount: 2, coverNodeId: 90, coverNode: {
+    id: 90, type: 'file', ext: 'heic', mimeType: 'image/heic', name: 'Fog', fileSize: 200,
+  } }],
+  ['GALLERY', { cardKind: 'media', imageCount: 7, videoCount: 1 }],
+  ['GALLERY', { cardKind: 'media', imageCount: 0, videoCount: 0 }],
+  ['VIDEO', { cardKind: 'collection', episodeCount: 123, previewItems: [{ mediaNodeId: 91, coverNodeId: 92 }] }],
+  ['VIDEO', { cardKind: 'collection', previewItems: [] }],
+  ['VIDEO', { cardKind: 'media', mediaNodeId: 91, durationSeconds: 320.75 }],
+  ['AUDIO', { cardKind: 'media', mediaNodeId: 92, mediaFileName: 'Rain - Green.flac', durationSeconds: 123 }],
+] as const)('keeps %s facts and cover candidates on the requested page %#', async (builtInType, facts) => {
+  const item = { id: 10, name: 'Sample', ...facts };
+  const data = { items: [item], total: 31, offset: 24, limit: 1, hasMore: true };
+  mocks.fetch.mockResolvedValue({ status: 200, body: { code: '0', data } });
+  const page = await fetchArchiveCardsPage({ nodeId: 9, libraryId: 3, builtInType, offset: 24, limit: 1 });
+  expect(page).toMatchObject(data);
+  expect(mocks.fetch).toHaveBeenCalledOnce();
+  expect(mocks.fetch.mock.calls[0][0]).toContain('/nodes/9/archive/cards?libraryId=3&builtInType=' + builtInType + '&offset=24&limit=1');
+});
+
+it('does not reinterpret missing or malformed archive counts as zero or accept another cover', async () => {
+  mocks.fetch.mockResolvedValue({ status: 200, body: { code: '0', data: { items: [
+    { id: 10, name: 'Group', albumCount: -1, imageCount: false, videoCount: '', coverNodeId: 3,
+      coverNode: { id: 4, type: 'file', name: 'Different' } },
+    { id: 11, name: 'Other', chapterCount: 1.5, chapterIndex: 0, pageCount: null },
+  ] } } });
+  const { items } = await fetchArchiveCardsPage({ nodeId: 9, libraryId: 3, builtInType: 'GALLERY' });
+  expect(items[0]).toMatchObject({ albumCount: undefined, imageCount: undefined, videoCount: undefined, coverNode: undefined });
+  expect(items[1]).toMatchObject({ chapterCount: undefined, chapterIndex: undefined, pageCount: undefined });
 });

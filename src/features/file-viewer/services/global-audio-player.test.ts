@@ -79,6 +79,30 @@ describe('GlobalAudioPlayer playback attempts', () => {
     expect(player.getState().isPlaying).toBe(true);
   });
 
+  it('does not seek an old mark into a new source or override a manual seek during metadata loading', async () => {
+    vi.stubGlobal('Audio', SharedPendingPlayAudio);
+    const { GlobalAudioPlayer } = await import('./global-audio-player');
+    const audio = Object.assign(new EventTarget(), {
+      duration: NaN, currentTime: 0, paused: true, load: vi.fn(), pause: vi.fn(), removeAttribute: vi.fn(),
+    });
+    const player = new GlobalAudioPlayer(audio as unknown as HTMLAudioElement);
+    const first = player.beginPlaybackRequest();
+    player.ensureSource('first.wav', null, { playbackRequestId: first });
+    const old = player.restorePosition(first, { seconds: 45 }, true);
+    const second = player.beginPlaybackRequest();
+    player.ensureSource('second.wav', null, { playbackRequestId: second });
+    const pending = player.restorePosition(second, { seconds: 90 });
+    player.seekTo(3);
+    audio.duration = 120;
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    await expect(old).resolves.toBe('stale');
+    await expect(pending).resolves.toBe('stale');
+    expect(audio.currentTime).toBe(3);
+    await expect(player.restorePosition(second, { seconds: 90, endSeconds: 120 }, true)).resolves.toBe('located');
+    expect(audio.currentTime).toBe(90);
+    player.clear();
+  });
+
   it.each([true, false])('clears Now Playing before audio teardown on tab close (paused=%s)', async paused => {
     vi.stubGlobal('Audio', SharedPendingPlayAudio);
     vi.stubGlobal('MediaMetadata', class { constructor(value: MediaMetadataInit) { Object.assign(this, value); } });

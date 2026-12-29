@@ -30,13 +30,19 @@ import type {
   FileViewerVideoTransition,
 } from '@/contexts/file-viewer.context';
 import VideoSubtitlePanel from './VideoSubtitlePanel';
+import { VideoPlaylistPanel } from './VideoPlaylistPanel';
 import { VideoInformation } from './VideoInformation';
 import { useVideoMetadata } from './use-video-metadata';
 import { useVideoDownloadMenu } from './use-video-download-menu';
 import { useVideoSubtitles } from './use-video-subtitles';
 import { useVideoTracks } from './use-video-tracks';
 import { useCompatibleVideoAudio } from './use-compatible-video-audio';
-import { changeVideoNode, readVideoNode, readVideoPlayerState, videoNodeOwner } from './video-node-preferences';
+import { ActivityMarkButton, consumeActivityJump, loadActivitySummary } from '@/features/personal-activity';
+import { validMediaPosition } from '../../services/media-resume';
+import { mediaAnchor } from '../../services/media-activity';
+import { moveActivityJump } from '@/features/personal-activity/services/jump';
+import { useVideoActivity } from './use-video-activity';
+import { readVideoNode, videoNodeOwner } from './video-node-preferences';
 import { AudioDockMeteor } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
 import { MediaPlaybackControls } from '@/features/file-viewer/components/media-playback-controls';
@@ -50,7 +56,7 @@ import {
 } from '@/features/file-viewer/services/global-video-elements';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
-import { beginLibraryVideoResumeObservation, recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
+import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import {
   FLOATING_VIDEO_RETENTION_PIP_MASK,
   FLOATING_VIDEO_RETENTION_PLAYING_MASK,
@@ -66,7 +72,6 @@ import {
   type VideoViewerSessionSnapshot,
 } from './video-viewer-session';
 import {
-  acknowledgeLatestPendingValue,
   useViewerSession,
   type ViewerSessionAdapter,
 } from '@/features/file-viewer/session';
@@ -92,7 +97,6 @@ interface VideoViewerProps {
 
 const SEEK_SECONDS = 5;
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
-const VIDEO_PROGRESS_REMOTE_SYNC_INTERVAL_MS = 8000;
 const RESTORE_MIN_SECONDS = 2;
 const RESTORE_END_GUARD_SECONDS = 5;
 const RESTORE_END_GUARD_RATIO = 0.98;
@@ -109,21 +113,6 @@ function parseFiniteNumber(value: unknown): number | null {
   return Number.isFinite(numeric) ? numeric : null;
 }
 
-function parseVideoRemoteProgress(viewMetaRaw: string | null | undefined): VideoPlaybackProgress | null {
-  const videoState = readVideoPlayerState(viewMetaRaw);
-  const currentTime = parseFiniteNumber(videoState.currentTime);
-  const duration = parseFiniteNumber(videoState.duration);
-  if (currentTime === null || duration === null || currentTime < 0 || duration <= 0) {
-    return null;
-  }
-
-  return {
-    currentTime,
-    duration,
-    updatedAt: String(videoState.updatedAt || ''),
-  };
-}
-
 function resolveRestorableTime(progress: VideoPlaybackProgress | null | undefined): number | null {
   if (!progress) return null;
   const currentTime = parseFiniteNumber(progress.currentTime);
@@ -133,18 +122,6 @@ function resolveRestorableTime(progress: VideoPlaybackProgress | null | undefine
   if (currentTime >= duration - RESTORE_END_GUARD_SECONDS) return null;
   if (currentTime / duration >= RESTORE_END_GUARD_RATIO) return null;
   return Math.min(Math.max(currentTime, 0), duration);
-}
-
-function isProgressNewer(
-  candidate: VideoPlaybackProgress,
-  current: VideoPlaybackProgress | null | undefined,
-): boolean {
-  if (!current) return true;
-  const candidateTime = Date.parse(candidate.updatedAt || '');
-  const currentTime = Date.parse(current.updatedAt || '');
-  if (!Number.isFinite(candidateTime)) return false;
-  if (!Number.isFinite(currentTime)) return true;
-  return candidateTime > currentTime;
 }
 
 const VideoViewer: React.FC<VideoViewerProps> = ({
@@ -190,26 +167,20 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const volumeControlRef = useRef<HTMLDivElement>(null);
   const rateControlRef = useRef<HTMLDivElement>(null);
   const playlistControlRef = useRef<HTMLDivElement>(null);
-  const remoteProgressRequestIdRef = useRef(0);
-  const remoteProgressSyncTimerRef = useRef<number>(0);
-  const remoteProgressSyncInFlightRef = useRef(false);
-  const viewMetaBaseReadyRef = useRef(false);
-  // Folder tabs keep their existing resume history; subtitle settings belong to the actual video file.
-  const progressOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, nodeId), [accountScope, libraryId, nodeId]);
+  const { source: activity, mark, episodeMark, setOrigin } = useVideoActivity(libraryId, mediaNodeId ?? nodeId, playlist, active);
+  const inspectingMark = useRef(false);
+  const coverOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, nodeId), [accountScope, libraryId, nodeId]);
   const subtitleOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, mediaNodeId ?? nodeId),
     [accountScope, libraryId, mediaNodeId, nodeId]);
-  const [configuredCover, setConfiguredCover] = useState<{ owner: typeof progressOwner; id: number }>();
-  const coverNodeId = configuredCover && configuredCover.owner === progressOwner ? configuredCover.id : routeCoverNodeId;
-  const pendingRemoteProgressRef = useRef<VideoPlaybackProgress | null>(null);
+  const [configuredCover, setConfiguredCover] = useState<{ owner: typeof coverOwner; id: number }>();
+  const coverNodeId = configuredCover && configuredCover.owner === coverOwner ? configuredCover.id : routeCoverNodeId;
   const pendingRestoreTimeRef = useRef<number | null>(null);
   const playbackInteractedRef = useRef(false);
   const pendingRestoreNodeIdRef = useRef<number | null>(null);
-  const restoredWarmProgressRef = useRef<VideoPlaybackProgress | null>(null);
   const lastPlaybackProgressRef = useRef<VideoPlaybackProgress | null>(null);
-  const lastSyncedRemoteProgressSignatureRef = useRef('');
   const isMountedRef = useRef(true);
   const activeRef = useRef(active);
-  const persistVideoProgressRef = useRef<(forceRemoteSync?: boolean) => void>(() => {});
+  const persistVideoProgressRef = useRef<() => void>(() => {});
   const pendingSeekTimeRef = useRef<number | null>(null);
   const wideModeAppliedRef = useRef(false);
   const playbackRateRef = useRef(1);
@@ -312,14 +283,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   ]);
 
   const playlistItems = useMemo(() => playlist?.items ?? [], [playlist]);
-  const hasPlaylist = playlistItems.length > 0;
-  const playlistCountText = useMemo(() => {
-    const total = Number(playlist?.total);
-    if (Number.isFinite(total) && total > playlistItems.length) {
-      return `${playlistItems.length}/${total} 集`;
-    }
-    return `${playlistItems.length} 集`;
-  }, [playlist?.total, playlistItems.length]);
   const canLoadPlaylistMore = Boolean(
     playlist?.source?.kind === 'video_archive_collection'
     && playlist.hasMore
@@ -392,7 +355,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       ? Math.min(Math.max(video.ended ? 0 : video.currentTime, 0), durationValue)
       : lastPlaybackProgressRef.current?.currentTime ?? 0;
     return {
-      currentTime: currentValue,
+      currentTime: inspectingMark.current ? lastPlaybackProgressRef.current?.currentTime ?? 0 : currentValue,
       duration: durationValue,
       updatedAt: lastPlaybackProgressRef.current?.updatedAt ?? '',
       playbackRate: playbackRateRef.current,
@@ -410,11 +373,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const pendingTime = pendingRestoreTimeRef.current;
     if (resumingPlayer || !video || pendingTime === null || video.getAttribute('src') !== url
       || video.readyState < HTMLMediaElement.HAVE_METADATA || !Number.isFinite(video.duration) || video.duration <= 0) return;
-    const nextTime = resolveRestorableTime({ currentTime: pendingTime, duration: video.duration, updatedAt: '' });
     pendingRestoreTimeRef.current = null;
-    if (nextTime === null) return;
-    // Discard any timeupdate queued before the restore gate settled.
-    pendingRemoteProgressRef.current = null;
+    if (pendingTime < 0 || pendingTime >= video.duration || inspectingMark.current) return;
+    const nextTime = pendingTime;
     video.currentTime = nextTime;
     setCurrentTime(nextTime);
   }, [resumingPlayer, url]);
@@ -424,13 +385,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     if (!snapshot) return;
     // A live player may have advanced or been paused while the viewer was gone.
     // Keep its timeline even if metadata or the Cold snapshot arrives later.
-    if (!resumingPlayer) {
+    if (!resumingPlayer && !inspectingMark.current) {
       const progress: VideoPlaybackProgress = {
         currentTime: snapshot.currentTime,
         duration: snapshot.duration,
         updatedAt: snapshot.updatedAt,
       };
-      restoredWarmProgressRef.current = progress;
       lastPlaybackProgressRef.current = progress;
       pendingRestoreTimeRef.current = resolveRestorableTime(progress);
       pendingRestoreNodeIdRef.current = nodeId ?? null;
@@ -549,86 +509,10 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     subtitleFontSize,
   ]);
 
-  const flushRemoteVideoProgress = useCallback(async (force = false) => {
-    if (!progressOwner) {
-      pendingRemoteProgressRef.current = null;
-      return;
-    }
-    if (!activeRef.current && !force) {
-      return;
-    }
-    if (!viewMetaBaseReadyRef.current || remoteProgressSyncInFlightRef.current) {
-      return;
-    }
-
-    const pending = pendingRemoteProgressRef.current;
-    if (!pending) return;
-    const requestId = remoteProgressRequestIdRef.current;
-
-    const signature = [
-      pending.currentTime.toFixed(1),
-      pending.duration.toFixed(1),
-    ].join('|');
-    if (signature === lastSyncedRemoteProgressSignatureRef.current) {
-      acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
-      return;
-    }
-
-    let shouldFlushLatest = false;
-    remoteProgressSyncInFlightRef.current = true;
-    const finishResumeObservation = beginLibraryVideoResumeObservation({ accountScope, libraryId, nodeId });
-    try {
-      await changeVideoNode(progressOwner, { progress: pending });
-      finishResumeObservation?.({
-        positionSeconds: resolveRestorableTime(pending),
-        updatedAt: Date.parse(pending.updatedAt),
-      });
-      if (requestId !== remoteProgressRequestIdRef.current) return;
-      lastSyncedRemoteProgressSignatureRef.current = signature;
-      shouldFlushLatest = acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
-    } catch (error) {
-      runtimeLogger.warn('同步视频观看进度失败:', error);
-    } finally {
-      finishResumeObservation?.();
-      if (requestId === remoteProgressRequestIdRef.current) {
-        remoteProgressSyncInFlightRef.current = false;
-        if (shouldFlushLatest && !isMountedRef.current) {
-          // The last seek may have arrived during an earlier write. Drain it
-          // once through the normal signature check without reviving a timer.
-          void flushRemoteVideoProgress(true);
-        } else if (shouldFlushLatest && pendingRemoteProgressRef.current && (activeRef.current || force)) {
-          if (remoteProgressSyncTimerRef.current) {
-            window.clearTimeout(remoteProgressSyncTimerRef.current);
-          }
-          remoteProgressSyncTimerRef.current = window.setTimeout(() => {
-            remoteProgressSyncTimerRef.current = 0;
-            void flushRemoteVideoProgress(force);
-          }, VIDEO_PROGRESS_REMOTE_SYNC_INTERVAL_MS);
-        }
-      }
-    }
-  }, [accountScope, libraryId, nodeId, progressOwner]);
-
-  const queueRemoteVideoProgressSync = useCallback((progress: VideoPlaybackProgress, force = false) => {
-    pendingRemoteProgressRef.current = progress;
-    if (force) {
-      if (remoteProgressSyncTimerRef.current) {
-        window.clearTimeout(remoteProgressSyncTimerRef.current);
-        remoteProgressSyncTimerRef.current = 0;
-      }
-      void flushRemoteVideoProgress(true);
-      return;
-    }
-    if (!activeRef.current || remoteProgressSyncTimerRef.current || remoteProgressSyncInFlightRef.current) {
-      return;
-    }
-    remoteProgressSyncTimerRef.current = window.setTimeout(() => {
-      remoteProgressSyncTimerRef.current = 0;
-      void flushRemoteVideoProgress();
-    }, VIDEO_PROGRESS_REMOTE_SYNC_INTERVAL_MS);
-  }, [flushRemoteVideoProgress]);
-
-  const persistVideoProgress = useCallback((forceRemoteSync = false) => {
+  // The device snapshot is only for this viewer. Playback history is captured
+  // by the service that owns the element, including while this UI is unmounted.
+  const persistVideoProgress = useCallback(() => {
+    if (inspectingMark.current) return;
     const video = readPlaybackClock();
     if (!video) return;
     const durationValue = Number.isFinite(video.duration) ? video.duration : 0;
@@ -642,8 +526,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
     lastPlaybackProgressRef.current = progress;
     scheduleVideoSessionCapture();
-    queueRemoteVideoProgressSync(progress, forceRemoteSync);
-  }, [queueRemoteVideoProgressSync, readPlaybackClock, scheduleVideoSessionCapture]);
+  }, [readPlaybackClock, scheduleVideoSessionCapture]);
 
   useEffect(() => {
     persistVideoProgressRef.current = persistVideoProgress;
@@ -657,6 +540,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     videoRef.current = mounted.element;
     floatingVideoService.bindInline({
       key: videoElementKey,
+      activity,
       libraryId,
       tabId,
       nodeId: nodeId ?? null,
@@ -666,37 +550,18 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     });
 
     return () => {
-      const elBefore = videoRef.current;
       const inLibrary = isLibraryWorkspaceRoute(window.location.hash, libraryId);
-      console.log('[video-viewer] cleanup.start', {
-        key: videoElementKey,
-        hash: window.location.hash,
-        isLibrary: inLibrary,
-        paused: elBefore?.paused,
-        ct: elBefore?.currentTime,
-        connected: elBefore?.isConnected,
-      });
-      persistVideoProgressRef.current(true);
+      persistVideoProgressRef.current();
       const mountToken = videoMountTokenRef.current ?? mounted.mountToken;
       if (inLibrary) {
         const floatingState = floatingVideoService.getState();
         const isHostedOutsideInline = floatingState.key === videoElementKey
           && floatingState.hostMode !== 'inline';
-        if (isHostedOutsideInline) {
-          console.log('[video-viewer] cleanup.keep-external-host', {
-            key: videoElementKey,
-            hostMode: floatingState.hostMode,
-            paused: elBefore?.paused,
-            connected: elBefore?.isConnected,
-          });
-          return;
-        }
+        if (isHostedOutsideInline) return;
         parkGlobalVideoElement(videoElementKey, mountToken);
-        console.log('[video-viewer] cleanup.parked', { key: videoElementKey, paused: elBefore?.paused, connected: elBefore?.isConnected });
         return;
       }
       floatingVideoService.handoffToFloating(videoElementKey, mountToken);
-      console.log('[video-viewer] cleanup.handed-off', { key: videoElementKey, paused: elBefore?.paused, connected: elBefore?.isConnected });
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoElementKey]);
@@ -732,7 +597,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     video.currentTime = targetTime;
     setCurrentTime(targetTime);
     markPlaybackInteracted();
-    persistVideoProgress(true);
+    persistVideoProgress();
     scheduleControlsHide();
   }, [duration, markPlaybackInteracted, persistVideoProgress, scheduleControlsHide]);
 
@@ -759,10 +624,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         window.cancelAnimationFrame(sessionCaptureRafRef.current);
         sessionCaptureRafRef.current = 0;
       }
-      if (remoteProgressSyncTimerRef.current) {
-        window.clearTimeout(remoteProgressSyncTimerRef.current);
-        remoteProgressSyncTimerRef.current = 0;
-      }
       clearControlsHideTimer();
     };
   }, [clearControlsHideTimer]);
@@ -779,9 +640,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
     const onTimeUpdate = () => {
       setCurrentTime(video.currentTime || 0);
-      persistVideoProgress(false);
+      persistVideoProgress();
     };
     const onPlay = () => {
+      if (video.paused || video.ended) return;
+      inspectingMark.current = false;
       setIsPlaying(true);
     };
     const onPause = () => {
@@ -790,7 +653,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
     const onEnded = () => {
       setIsPlaying(false);
-      persistVideoProgress(true);
+      persistVideoProgress();
     };
     const onWaiting = () => setLoadingPhase(video.played.length > 0 ? 'buffering' : 'opening');
     const onCanPlay = () => {
@@ -841,11 +704,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     if (!video) return;
     const isSameSource = video.getAttribute('src') === url;
     playbackInteractedRef.current = false;
-    remoteProgressRequestIdRef.current += 1;
-    viewMetaBaseReadyRef.current = false;
-    pendingRemoteProgressRef.current = null;
-    remoteProgressSyncInFlightRef.current = false;
-    lastSyncedRemoteProgressSignatureRef.current = '';
+    inspectingMark.current = false;
 
     if (isSameSource) {
       setCurrentTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
@@ -857,7 +716,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
     if (pendingRestoreNodeIdRef.current !== (nodeId ?? null)) {
       pendingRestoreTimeRef.current = null;
-      restoredWarmProgressRef.current = null;
       lastPlaybackProgressRef.current = null;
     }
     pendingRestoreNodeIdRef.current = nodeId ?? null;
@@ -905,7 +763,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [startMeteor, transition?.id]);
 
   useEffect(() => {
-    if (!autoPlay || resumingPlayer) return;
+    if (!autoPlay || resumingPlayer || mark || inspectingMark.current) return;
     const video = videoRef.current;
     if (!video || video.error) return;
     const finish = beginPlaybackTask();
@@ -948,62 +806,76 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       video.addEventListener('canplay', play);
     }
     return stop;
-  }, [autoPlay, beginPlaybackTask, resumingPlayer, url]);
+  }, [autoPlay, beginPlaybackTask, mark, resumingPlayer, url]);
 
   useEffect(() => {
-    remoteProgressRequestIdRef.current += 1;
-    const requestId = remoteProgressRequestIdRef.current;
+    if (!coverOwner) return;
+    let stale = false;
+    void readVideoNode(coverOwner).then(detail => {
+      if (stale || !detail.viewMeta) return;
+      try {
+        const id = Number(JSON.parse(detail.viewMeta)?.coverNodeId);
+        if (Number.isSafeInteger(id) && id > 0) setConfiguredCover({ owner: coverOwner, id });
+      } catch { /* Earlier nodes can have unstructured metadata. */ }
+    }).catch(() => {});
+    return () => { stale = true; };
+  }, [coverOwner]);
 
-    if (!progressOwner) {
-      viewMetaBaseReadyRef.current = true;
-      return;
-    }
+  const itemId = activity?.itemId;
+  const workId = activity?.workId;
+  useEffect(() => {
+    if (!libraryId || !itemId || !workId || resumingPlayer || mark || inspectingMark.current) return;
+    let stale = false;
+    // The latest episode in a collection may be different from the one opened.
+    const summary = loadActivitySummary(libraryId, itemId, itemId === workId ? undefined : workId);
+    void Promise.all([summary, waitForInitialRestore()]).then(([row, initial]) => {
+      if (stale || !row || initial === 'blocked' || playbackInteractedRef.current || inspectingMark.current) return;
+      const position = row.itemId === itemId && row.anchor?.kind === 'video' ? row.anchor.seconds : undefined;
+      if (position == null && !row.completed && !row.clearVersion && !row.generation) return;
+      pendingRestoreTimeRef.current = position ?? 0;
+      applyPendingRestoreTime();
+    });
+    return () => { stale = true; };
+  }, [applyPendingRestoreTime, itemId, libraryId, mark, resumingPlayer, waitForInitialRestore, workId]);
 
-    readVideoNode(progressOwner)
-      .then(async (detail) => {
-        if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
-
-        if (detail.viewMeta) {
-          try {
-            const id = Number(JSON.parse(detail.viewMeta)?.coverNodeId);
-            if (Number.isSafeInteger(id) && id > 0) setConfiguredCover({ owner: progressOwner, id });
-          } catch { /* Earlier nodes can have empty or unstructured metadata. */ }
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!active || !video || !activity || !mark || video.getAttribute('src') !== url) return;
+    let consumed = false;
+    const locate = () => {
+      if (consumed || video.readyState < HTMLMediaElement.HAVE_METADATA || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      consumed = true;
+      if (mark.invalid || !validMediaPosition(mark.anchor, video.duration)) {
+        Toast.error(t('activity-media.unavailable'));
+      } else {
+        const { seconds } = mark.anchor;
+        markPlaybackInteracted();
+        inspectingMark.current = true;
+        const state = floatingVideoService.getState();
+        if (state.key === videoElementKey && state.hostMode === 'system-window') {
+          floatingVideoService.pause();
+          floatingVideoService.seek(seconds);
+        } else {
+          video.pause();
+          video.currentTime = seconds;
         }
-        const initialRestoreSource = await waitForInitialRestore();
-        if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
-        viewMetaBaseReadyRef.current = true;
-        const remoteProgress = parseVideoRemoteProgress(detail.viewMeta);
-        if (remoteProgress) {
-          const localProgress = restoredWarmProgressRef.current ?? lastPlaybackProgressRef.current;
-          const shouldUseRemoteProgress = !resumingPlayer && !playbackInteractedRef.current && initialRestoreSource === 'none'
-            && isProgressNewer(remoteProgress, localProgress);
-          if (shouldUseRemoteProgress) {
-            lastPlaybackProgressRef.current = remoteProgress;
-            const pendingTime = resolveRestorableTime(remoteProgress);
-            if (pendingTime !== null) {
-              pendingRestoreTimeRef.current = pendingTime;
-              applyPendingRestoreTime();
-            }
-          }
-          lastSyncedRemoteProgressSignatureRef.current = [
-            remoteProgress.currentTime.toFixed(1),
-            remoteProgress.duration.toFixed(1),
-          ].join('|');
-        }
-
-        if (pendingRemoteProgressRef.current) {
-          void flushRemoteVideoProgress();
-        }
-      })
-      .catch((error) => {
-        if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
-        runtimeLogger.warn('加载视频观看进度失败:', error);
-      });
-  }, [applyPendingRestoreTime, flushRemoteVideoProgress, progressOwner, resumingPlayer, url, waitForInitialRestore]);
+        setCurrentTime(seconds);
+        setOrigin(activity);
+      }
+      consumeActivityJump(mark);
+    };
+    locate();
+    video.addEventListener('loadedmetadata', locate);
+    video.addEventListener('durationchange', locate);
+    return () => {
+      video.removeEventListener('loadedmetadata', locate);
+      video.removeEventListener('durationchange', locate);
+    };
+  }, [active, activity, mark, markPlaybackInteracted, setOrigin, t, url, videoElementKey]);
 
   useEffect(() => {
     if (active) return;
-    persistVideoProgress(true);
+    persistVideoProgress();
   }, [active, persistVideoProgress]);
 
   useEffect(() => {
@@ -1076,6 +948,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     videoRef.current = mounted.element;
     floatingVideoService.bindInline({
       key: videoElementKey,
+      activity,
       libraryId,
       tabId,
       nodeId: nodeId ?? null,
@@ -1084,7 +957,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       forceInline: true,
       claim: true,
     });
-  }, [fileName, libraryId, nodeId, tabId, coverNodeId, videoElementKey]);
+  }, [activity, fileName, libraryId, nodeId, tabId, coverNodeId, videoElementKey]);
 
   const requestFloatingVideo = useCallback(() => {
     markPlaybackInteracted();
@@ -1106,7 +979,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const next = Math.min(Math.max((video.currentTime || 0) + delta, 0), duration || 0);
     video.currentTime = next;
     setCurrentTime(next);
-    persistVideoProgress(true);
+    persistVideoProgress();
   }, [duration, markPlaybackInteracted, persistVideoProgress]);
 
   const adjustVolumeBy = useCallback((delta: number) => {
@@ -1140,15 +1013,17 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setIsRatePanelOpen(false);
   }, []);
 
-  const openPlaylistItem = useCallback(async (item: FileViewerVideoPlaylistItem, fromMediaControl = false, sourcePlaylist = playlist) => {
-    if (!sourcePlaylist) return;
+  const openPlaylistItem = useCallback(async (
+    item: FileViewerVideoPlaylistItem, fromMediaControl = false, sourcePlaylist = playlist, locating?: () => boolean,
+  ) => {
+    if (!sourcePlaylist && !locating) return;
     if (item.nodeId === (mediaNodeId ?? nodeId)) {
       setIsPlaylistPanelOpen(false);
       return;
     }
     const finish = beginPlaybackTask();
     try {
-      persistVideoProgress(true);
+      persistVideoProgress();
       const [nextUrl, nextSubtitleSources] = await Promise.all([
         getFileLink(item.nodeId, item.libraryId, PLAYLIST_LINK_EXPIRY_MINUTES),
         loadVideoPlaylistItemSubtitleSources(item),
@@ -1156,9 +1031,10 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       if (!nextUrl) {
         throw new Error('未获取到视频访问链接');
       }
-      if (!isMountedRef.current || (fromMediaControl && floatingVideoService.getState().key !== videoElementKey)) return;
-      floatingVideoService.continueFloatingForTrack(videoElementKey, `video:${resolveFileTabId(nextUrl, item.nodeId)}`);
-      const nextPlaylist = nextSubtitleSources.length
+      if (!isMountedRef.current || (locating && !locating())
+        || (fromMediaControl && floatingVideoService.getState().key !== videoElementKey)) return;
+      if (!locating) floatingVideoService.continueFloatingForTrack(videoElementKey, `video:${resolveFileTabId(nextUrl, item.nodeId)}`);
+      const nextPlaylist = sourcePlaylist && nextSubtitleSources.length
         ? {
           ...sourcePlaylist,
           items: sourcePlaylist.items.map(playlistItem => (
@@ -1174,6 +1050,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       const videoTransitionRatio = previousVideo && Number.isFinite(previousDuration) && previousDuration > 0
         ? Math.min(Math.max(previousVideo.currentTime / previousDuration, 0), 1)
         : undefined;
+      if (locating && episodeMark) moveActivityJump(episodeMark, resolveFileTabId(nextUrl, item.nodeId));
       setFileUrl(
         nextUrl,
         item.title,
@@ -1183,21 +1060,49 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           tabTypeLabel: 'VIDEO',
           returnTarget,
           replaceTabId: tabId,
-          videoCoverNodeId: item.coverNodeId ?? sourcePlaylist.coverNodeId,
+          videoCoverNodeId: item.coverNodeId ?? sourcePlaylist?.coverNodeId,
           videoSubtitleSources: nextSubtitleSources,
           videoPlaylist: nextPlaylist,
-          videoAutoPlay: true,
-          videoTransitionRatio,
+          videoAutoPlay: !locating,
+          videoTransitionRatio: locating ? undefined : videoTransitionRatio,
         },
       );
     } catch (error: any) {
+      if (locating) throw error;
       floatingVideoService.cancelTrackChange(videoElementKey);
       runtimeLogger.error('切换合集视频失败:', error);
       Toast.error(error?.message || '切换视频失败');
     } finally {
       finish();
     }
-  }, [beginPlaybackTask, mediaNodeId, nodeId, persistVideoProgress, playlist, returnTarget, setFileUrl, tabId, videoElementKey]);
+  }, [beginPlaybackTask, episodeMark, mediaNodeId, nodeId, persistVideoProgress, playlist, returnTarget, setFileUrl, tabId, videoElementKey]);
+
+  // Keep the jump pending until the target viewer has loaded its metadata.
+  // A direct opening from My Marks may have no playlist at all.
+  useEffect(() => {
+    if (!episodeMark || !libraryId) return;
+    let stale = false;
+    const current = () => !stale && isMountedRef.current;
+    const locate = async () => {
+      let queue = playlist?.source?.nodeId === episodeMark.workId ? playlist : null;
+      const matches = (item: FileViewerVideoPlaylistItem) => item.nodeId === episodeMark.itemId && item.libraryId === libraryId;
+      let item = queue?.items.find(matches);
+      while (!item && queue?.hasMore && current()) {
+        queue = await extendVideoCollectionPlaylist(queue, current);
+        item = queue.items.find(matches);
+      }
+      if (!current()) return;
+      await openPlaylistItem(item ?? {
+        nodeId: episodeMark.itemId, libraryId, title: episodeMark.itemName || t('media.video.title'),
+      }, false, queue, current);
+    };
+    void locate().catch(() => {
+      if (!current()) return;
+      Toast.error(t('activity-media.unavailable'));
+      consumeActivityJump(episodeMark);
+    });
+    return () => { stale = true; };
+  }, [episodeMark, libraryId, openPlaylistItem, playlist, t]);
 
   const playlistPagePending = useRef(false);
   const loadMorePlaylistItems = useCallback(async (playFirstAdded = false) => {
@@ -1269,6 +1174,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const previous = index > 0 ? playlistItems[index - 1] : undefined;
     const next = index >= 0 ? playlistItems[index + 1] : undefined;
     const presentation = {
+      activity,
       fileName: fileName ?? '', coverNodeId, album: playlist?.title || returnTarget?.fileName || undefined,
       previousTrack: previous ? () => { void openPlaylistItem(previous, true); } : undefined,
       nextTrack: next ? () => { void openPlaylistItem(next, true); } :
@@ -1287,7 +1193,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       video?.removeEventListener('play', claim);
       floatingVideoService.detachTrackActions(videoElementKey);
     };
-  }, [canLoadPlaylistMore, fileName, libraryId, loadMorePlaylistItems, mediaNodeId, nodeId, openPlaylistItem, playlist?.title, playlistItems, returnTarget?.fileName, tabId, coverNodeId, videoElementKey]);
+  }, [activity, canLoadPlaylistMore, fileName, libraryId, loadMorePlaylistItems, mediaNodeId, nodeId, openPlaylistItem, playlist?.title, playlistItems, returnTarget?.fileName, tabId, coverNodeId, videoElementKey]);
 
   useEffect(() => {
     closeSubtitlePanel();
@@ -1574,6 +1480,10 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 <div className="controls-row">
                   <div className="left-controls">
                     <span className="time-text">{formatTime(visibleCurrentTime)} / {formatTime(duration)}</span>
+                    {activity && duration > 0 && (
+                      <ActivityMarkButton className="video-icon-button" target={activity}
+                        anchor={() => mediaAnchor(activity, readPlaybackClock().currentTime)} />
+                    )}
                   </div>
 
                   <MediaPlaybackControls
@@ -1586,7 +1496,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   />
 
                   <div className="right-controls">
-                {hasPlaylist && (
+                {playlist && playlistItems.length > 0 && (
                   <div className="control-popover-box playlist-control-box" ref={playlistControlRef}>
                     <Button
                       className="video-icon-button"
@@ -1595,53 +1505,21 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                       type="tertiary"
                       onClick={togglePlaylistPanel}
                       aria-expanded={isPlaylistPanelOpen}
-                      title="播放列表"
-                      aria-label="播放列表"
+                      title={t('media.video.playlist')}
+                      aria-label={t('media.video.playlist')}
                     />
                     {isPlaylistPanelOpen && (
-                      <div className="floating-control-panel playlist-panel">
-                        <div className="playlist-panel-header">
-                          <span className="playlist-panel-title" title={playlist?.title || ''}>
-                            {playlist?.title || t('archive.card.collection')}
-                          </span>
-                          <span className="playlist-panel-count">{playlistCountText}</span>
-                        </div>
-                        <div className="playlist-panel-list">
-                          {playlistItems.map((item, index) => {
-                            const current = item.nodeId === (mediaNodeId ?? nodeId);
-                            return (
-                              <button
-                                key={`${item.libraryId}:${item.nodeId}`}
-                                type="button"
-                                className={`playlist-panel-item ${current ? 'active' : ''}`}
-                                onContextMenu={event => openDownloadMenu(event, item)}
-                                onClick={() => {
-                                  void openPlaylistItem(item);
-                                }}
-                                title={item.title}
-                              >
-                                <span className="playlist-panel-index">{index + 1}</span>
-                                <span className="playlist-panel-name">{item.title}</span>
-                                <span className="playlist-panel-duration">
-                                  {item.durationSeconds ? formatTime(item.durationSeconds) : '--:--'}
-                                </span>
-                              </button>
-                            );
-                          })}
-                          {canLoadPlaylistMore && (
-                            <button
-                              type="button"
-                              className="playlist-panel-load-more"
-                              disabled={isLoadingPlaylistMore}
-                              onClick={() => {
-                                void loadMorePlaylistItems();
-                              }}
-                            >
-                              {isLoadingPlaylistMore ? '加载中...' : '加载更多'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                      <VideoPlaylistPanel
+                        playlist={playlist}
+                        active={active}
+                        libraryId={libraryId}
+                        currentId={mediaNodeId ?? nodeId}
+                        formatTime={formatTime}
+                        onSelect={openPlaylistItem}
+                        onContextMenu={openDownloadMenu}
+                        onLoadMore={canLoadPlaylistMore ? loadMorePlaylistItems : undefined}
+                        loadingMore={isLoadingPlaylistMore}
+                      />
                     )}
                   </div>
                 )}

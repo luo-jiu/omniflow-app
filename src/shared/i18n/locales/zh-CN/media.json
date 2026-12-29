@@ -33,8 +33,6 @@
   "media.asmr.name": "名称",
   "media.asmr.namePlaceholder": "请输入 ASMR 集合名称",
   "media.asmr.nameRequired": "名称不能为空",
-  "media.asmr.tags": "标签",
-  "media.asmr.searchTags": "搜索资料库标签",
   "media.asmr.sn": "SN",
   "media.asmr.snPlaceholder": "例如 ASMR-2026-0001",
   "media.asmr.cover": "封面",
@@ -49,8 +47,12 @@
   "media.asmr.loadFailed": "加载编辑信息失败",
   "media.asmr.saved": "ASMR 信息已更新",
   "media.asmr.saveFailed": "保存失败",
+  "media.asmr.saveConflict": "保存时发生冲突。草稿已保留，请重新保存。",
   "media.asmr.uncertain": "保存结果尚未确认。请重新打开核对后再提交。",
   "media.asmr.partial": "已保存 {fields}。{detail}",
+  "media.asmr.conflict": "{field}已更改为“{value}”。你的草稿已保留。",
+  "media.asmr.conflictCleared": "{field}已被清除。你的草稿已保留。",
+  "media.asmr.useLatest": "采用最新值",
   "media.video.openWindow": "桌面小窗",
   "media.video.restoreWindow": "收回播放器",
   "media.video.detached": "视频正在小窗播放",
@@ -237,5 +239,9 @@
   "media.hls.ffmpeg": "FFmpeg",
   "media.hls.saving": "正在保存…",
   "media.hls.autoQualityValue": "自动 · {value}",
-  "media.hls.defaultAudioValue": "默认 · {value}"
+  "media.hls.defaultAudioValue": "默认 · {value}",
+  "media.video.playlist": "播放列表",
+  "media.video.episodeCount": "{count, number} 集",
+  "media.video.loadedEpisodes": "{loaded, number}/{total, number} 集",
+  "media.video.loadMore": "加载更多"
 }

@@ -1,3 +1,4 @@
+import type { ActivityMark, ActivitySummary } from '@/features/personal-activity';
 import type { ComponentProps } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,11 @@ import type { ThemeView } from '@/features/appearance/theme-view';
 import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
+import { loadMediaResume } from '@/features/file-viewer/services/media-resume';
+import { MediaPlaybackControls } from '../media-playback-controls';
 import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
+import { IpcRequestError } from '@/service/request/ipcRequest';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 import AsmrViewer from './index';
 
 const mocks = vi.hoisted(() => {
@@ -45,21 +50,43 @@ const mocks = vi.hoisted(() => {
     openNativeMenu: vi.fn(),
     download: vi.fn(),
     setFileUrl: vi.fn(),
+    jump: vi.fn<() => ActivityMark | undefined>(),
+    consume: vi.fn(),
+    summaries: vi.fn<() => ReadonlyMap<number, ActivitySummary>>(),
     toastError: vi.fn(),
+    viewMeta: '{}',
+    updateConfig: vi.fn<(input: { viewMeta: string }) => Promise<void>>(),
+    rename: vi.fn(),
   };
 });
 
+vi.mock('@/features/personal-activity', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/personal-activity')>(),
+  useActivitySummaries: mocks.summaries, useActivityJump: mocks.jump, consumeActivityJump: mocks.consume,
+}));
+vi.mock('../../services/media-resume', async importOriginal => ({
+  ...await importOriginal<typeof import('../../services/media-resume')>(),
+  loadMediaResume: vi.fn(),
+}));
+
 vi.mock('@douyinfe/semi-ui', () => ({
-  Button: ({ children, ...props }: ComponentProps<'button'>) => <button aria-label={props['aria-label']}>{children}</button>,
-  Input: () => null,
-  Modal: () => null,
+  Button: ({ children, onClick, ...props }: ComponentProps<'button'>) =>
+    <button aria-label={props['aria-label']} onClick={onClick}>{children}</button>,
+  Input: ({ value, onChange }: ComponentProps<'input'>) => <input value={value} onChange={onChange} />,
+  Modal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
+    visible ? <section role="dialog">{children}</section> : null,
   Spin: () => null,
-  Toast: { error: mocks.toastError },
+  Toast: { error: mocks.toastError, success: vi.fn() },
 }));
 
 vi.mock('@/features/file-explorer/services/file.api', () => ({
+  renameNode: mocks.rename,
+  updateNodeConfig: mocks.updateConfig,
   fetchNodeDetailById: async (id: number) => ({
     id, name: '测试音频集合', libraryId: 3,
+    viewMeta: mocks.viewMeta, updatedAt: '2026-12-29T00:00:00.123456Z',
+    type: [101, 102, 107, 110, 111].includes(id) ? 'file' : 'dir', ext: 'mp3',
+    parentId: id === 111 ? 113 : id === 113 ? 0 : id === 107 || id === 110 ? 106 : id === 106 ? 103 : 100,
     builtInType: id === 100 ? 'ASMR' : id === 106 ? 'AUDIO' : 'DEF',
     archiveMode: id === 106 ? 1 : 0,
   }),
@@ -75,6 +102,7 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
     if (id === 103) return [{ id: 105, name: '说明', type: 'file', ext: 'txt', mimeType: 'text/plain' }];
     if (id === 106) return [
       { id: 107, name: '访谈', type: 'file', ext: 'mp3', mimeType: 'audio/mpeg' },
+      { id: 110, name: '01-Intro', type: 'file', ext: 'mp3', mimeType: 'audio/mpeg' },
       { id: 108, name: '访谈', type: 'file', ext: 'lrc' },
     ];
     return [];
@@ -82,13 +110,9 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
   getFileLink: mocks.getFileLink,
 }));
 
-vi.mock('@/features/tag-management/services/tag.api', () => ({
-  readNodeTags: async () => ({ tagIds: [] }),
-}));
 vi.mock('@/features/file-viewer/services/library-media-cover', () => ({
   resolveLibraryMediaCover: mocks.resolveCover, MEDIA_COVER_LINK_MINUTES: 120,
 }));
-vi.mock('@/features/tag-management/components/LibraryTagPicker', () => ({ LibraryTagPicker: () => null }));
 vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
   useViewerFileLabelBadges: () => ({
     containerRef: () => undefined,
@@ -129,6 +153,10 @@ function renderViewer(appearance: ThemeView | null = null) {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  mocks.viewMeta = '{}';
+  mocks.updateConfig.mockImplementation(async ({ viewMeta }) => { mocks.viewMeta = viewMeta; });
+  mocks.jump.mockReturnValue(undefined);
+  mocks.summaries.mockReturnValue(new Map());
   await act(async () => {
     renderer = TestRenderer.create(renderViewer(), rendererOptions);
   });
@@ -156,6 +184,57 @@ function findInlineButton(label: string) {
   return row('第一首.mp3').findAllByType('button').find(button => button.props['aria-label'] === label);
 }
 
+describe('ASMR metadata editor', () => {
+  const modal = () => renderer.root.findByProps({ okText: '保存' });
+  const input = (index: number) => modal().findAllByType('input')[index];
+  const button = (text: string) => modal().findAllByType('button').find(item => item.children[0] === text)!;
+  const open = () => act(async () => renderer.root.findByProps({ 'aria-label': '编辑 ASMR' }).props.onClick());
+
+  it('retains a conflicting serial draft until the user accepts the peer value, without losing their name edit', async () => {
+    await open();
+    act(() => {
+      input(0).props.onChange('未保存名称');
+      input(1).props.onChange('本窗编号');
+    });
+    mocks.viewMeta = JSON.stringify({ sn: '另一窗编号' });
+    await act(async () => modal().props.onOk());
+    expect(modal().findByProps({ role: 'alert' }).children.join('')).toContain('另一窗编号');
+    expect(input(1).props.value).toBe('本窗编号');
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
+    expect(mocks.rename).not.toHaveBeenCalled();
+    act(() => button('采用最新值').props.onClick());
+    expect(input(1).props.value).toBe('另一窗编号');
+    expect(input(0).props.value).toBe('未保存名称');
+    act(() => input(1).props.onChange('确认后修改'));
+    await act(async () => modal().props.onOk());
+    expect(mocks.updateConfig).toHaveBeenCalledOnce();
+    expect(JSON.parse(mocks.viewMeta)).toEqual({ sn: '确认后修改' });
+    expect(mocks.rename).toHaveBeenCalledOnce();
+  });
+
+  it('displays the confirmed fallback cover after rename fails and the draft is canceled', async () => {
+    act(() => renderer.unmount());
+    mocks.viewMeta = JSON.stringify({ coverNodeId: 209 });
+    mocks.rename.mockRejectedValueOnce(new IpcRequestError('Duplicate name', 409));
+    await act(async () => { renderer = TestRenderer.create(renderViewer(), rendererOptions); });
+    const cover = () => renderer.root.findByProps({ className: 'cover-image' }).props.src;
+    expect(cover()).toBe('https://files.example.test/209');
+    await open();
+    act(() => {
+      input(0).props.onChange('重名');
+      button('清除自定义封面').props.onClick();
+    });
+    const warning = vi.spyOn(runtimeLogger, 'warn').mockImplementationOnce(() => undefined);
+    try { await act(async () => modal().props.onOk()); } finally { warning.mockRestore(); }
+    expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('已保存 封面'));
+    expect(input(0).props.value).toBe('重名');
+    act(() => modal().props.onCancel());
+    expect(modal().props.visible).toBe(false);
+    expect(cover()).toBe('https://files.example.test/109');
+    expect(mocks.updateConfig).toHaveBeenCalledOnce();
+  });
+});
+
 describe('ASMR directory interactions', () => {
   it('reserves a label column between filenames and file types', () => {
     const labeled = row('第一首.mp3');
@@ -165,7 +244,8 @@ describe('ASMR directory interactions', () => {
     const labels = labeled.findByProps({ className: 'row-file-labels' });
     expect(labeled.children[0]).toMatchObject({ props: { className: 'row-main' } });
     expect(labeled.children[1]).toBe(labels);
-    expect(labeled.children[2]).toMatchObject({ props: { className: 'row-type' } });
+    expect(labeled.children[2]).toMatchObject({ props: { className: 'track-position wide' } });
+    expect(labeled.children[3]).toMatchObject({ props: { className: 'row-type' } });
     expect(labels.findAllByProps({ title: '待整理' })).not.toHaveLength(0);
     expect(unlabeled.findByProps({ className: 'row-file-labels' }).findAllByType('span')).toHaveLength(0);
   });
@@ -183,6 +263,97 @@ describe('ASMR directory interactions', () => {
 
     await doubleClickRow('第二首.mp3');
     expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 102, isPlaying: true, currentTime: 0 });
+  });
+
+  it('resumes by track ID and locates a manual mark without changing playback history or auto-playing', async () => {
+    const summary: ActivitySummary = { workId: 100, itemId: 101, version: 'v1', clearVersion: 0,
+      anchor: { kind: 'audio', index: 2, seconds: 75.25 }, touched: 2, totalItems: 2 };
+    mocks.summaries.mockReturnValue(new Map([[100, summary]]));
+    await act(async () => renderer.update(renderViewer()));
+    const resume = renderer.root.findByProps({ className: 'work-resume' });
+    expect(resume.children.join('')).toContain('01:15');
+    await act(async () => resume.props.onClick());
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, currentTime: 75.25, isPlaying: true });
+
+    const mark: ActivityMark = { workId: 100, itemId: 102, version: 'v2', id: 3, revision: 1,
+      anchor: { kind: 'audio', index: 2, seconds: 5.125, endSeconds: 12.3 } };
+    mocks.jump.mockReturnValue(mark);
+    mocks.consume.mockImplementation(() => mocks.jump.mockReturnValue(undefined));
+    await act(async () => renderer.update(renderViewer()));
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 102, currentTime: 5.125, isPlaying: false });
+    expect(mocks.consume).toHaveBeenCalledWith(mark);
+    expect(renderer.root.findByProps({ className: 'work-resume' }).children.join('')).toContain('01:15');
+  });
+
+  it('uses the same track position from the row, manual next and media controls outside the viewer', async () => {
+    // The fixture sort order is 第二首, 第一首.
+    await doubleClickRow('第二首.mp3');
+    vi.mocked(loadMediaResume).mockResolvedValueOnce({ kind: 'audio', seconds: 90 });
+    await act(async () => renderer.root.findByType(MediaPlaybackControls).props.onForward());
+    expect(loadMediaResume).toHaveBeenLastCalledWith(expect.objectContaining({ workId: 100, itemId: 101 }), 'item');
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, currentTime: 90, isPlaying: true });
+    await act(async () => renderer.root.findByType(MediaPlaybackControls).props.onBack());
+    vi.mocked(loadMediaResume).mockResolvedValueOnce({ kind: 'audio', seconds: 90 });
+    await doubleClickRow('第一首.mp3');
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, currentTime: 90, isPlaying: true });
+    await act(async () => renderer.root.findByType(MediaPlaybackControls).props.onBack());
+    const [entry] = mediaRegistry.getEntries();
+    act(() => renderer.unmount());
+    vi.mocked(loadMediaResume).mockResolvedValueOnce({ kind: 'audio', seconds: 90 });
+    await mediaRegistry.nextTrack(entry.entryId);
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, currentTime: 90, isPlaying: true });
+  });
+
+  it.each([{ seconds: 120 }, { seconds: 10, endSeconds: 120.01 }])(
+    'refreshes the temporary link and refuses an out-of-range mark %j', async position => {
+      await doubleClickRow('第一首.mp3');
+      await doubleClickRow('第二首.mp3');
+      mocks.getFileLink.mockResolvedValueOnce('https://files.example.test/101-renewed');
+      const mark: ActivityMark = { workId: 100, itemId: 101, version: 'v1', id: 3, revision: 1,
+        anchor: { kind: 'audio', ...position } };
+      mocks.jump.mockReturnValue(mark);
+      mocks.consume.mockImplementation(() => mocks.jump.mockReturnValue(undefined));
+      await act(async () => renderer.update(renderViewer()));
+      expect(mocks.getFileLink).toHaveBeenLastCalledWith(101, 3, 60);
+      expect(globalAudioPlayer.getState()).toMatchObject({
+        src: 'https://files.example.test/101-renewed', currentTime: 0, isPlaying: false,
+      });
+      expect(mocks.toastError).toHaveBeenCalledOnce();
+      expect(mocks.consume).toHaveBeenCalledWith(mark);
+    },
+  );
+
+  it('rebuilds a nested queue by file ID for resume and marks even after track reordering', async () => {
+    const summary: ActivitySummary = { workId: 100, itemId: 107, version: 'v1', clearVersion: 0,
+      anchor: { kind: 'audio', index: 1, seconds: 75.25 }, touched: 2, totalItems: 4 };
+    mocks.summaries.mockReturnValue(new Map([[100, summary]]));
+    await act(async () => renderer.update(renderViewer()));
+    await act(async () => renderer.root.findByProps({ className: 'work-resume' }).props.onClick());
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 107, currentTime: 75.25, isPlaying: true });
+    expect(row('第一首.mp3')).toBeDefined();
+    expect(row('访谈.mp3')).toBeUndefined();
+
+    const mark: ActivityMark = { workId: 100, itemId: 110, version: 'v2', id: 3, revision: 1,
+      anchor: { kind: 'audio', index: 2, seconds: 5.125, endSeconds: 12.3 } };
+    mocks.jump.mockReturnValue(mark);
+    mocks.consume.mockImplementation(() => mocks.jump.mockReturnValue(undefined));
+    await act(async () => renderer.update(renderViewer()));
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 110, currentTime: 5.125, isPlaying: false });
+    expect(mocks.consume).toHaveBeenCalledWith(mark);
+    expect(row('第一首.mp3')).toBeDefined();
+    expect(mocks.getFileLink.mock.calls).toEqual([[107, 3, 60], [110, 3, 60]]);
+  });
+
+  it('keeps the current player when the marked track has moved outside the work', async () => {
+    await doubleClickRow('第一首.mp3');
+    const mark: ActivityMark = { workId: 100, itemId: 111, version: 'v2', id: 3, revision: 1,
+      anchor: { kind: 'audio', index: 1, seconds: 5.125 } };
+    mocks.jump.mockReturnValue(mark);
+    mocks.consume.mockImplementation(() => mocks.jump.mockReturnValue(undefined));
+    await act(async () => renderer.update(renderViewer()));
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, currentTime: 0, isPlaying: true });
+    expect(mocks.toastError).toHaveBeenCalledOnce();
+    expect(mocks.getFileLink.mock.calls).toEqual([[101, 3, 60]]);
   });
 
   it('downloads the visible cover and playing track separately without changing playback', async () => {

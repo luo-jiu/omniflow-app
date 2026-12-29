@@ -6,7 +6,11 @@ import type { ViewerSessionSnapshot } from '@/features/file-viewer/session/viewe
 import { builtInViewerId } from '@/shared/viewer-contribution-id';
 import { canReceiveTransferFile, describeTransferFile, receiveTransferFile } from './workspace-transfer-file';
 
-vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: { getState: () => ({}) } }));
+const media = vi.hoisted(() => ({
+  getState: vi.fn(() => ({})), captureMediaSession: vi.fn(), ensureSource: vi.fn(), seekTo: vi.fn(), queue: vi.fn(),
+}));
+vi.mock('@/features/file-viewer/services/media-activity', () => ({ queueMediaSession: media.queue }));
+vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: media }));
 vi.mock('@/features/file-viewer/services/floating-video.service', () => ({ floatingVideoService: { getState: () => ({}) } }));
 vi.mock('@/features/file-viewer/session/viewer-session-runtime', () => ({
   viewerSessionRuntime: { prepareResource: vi.fn() },
@@ -70,4 +74,28 @@ it.each(['example.csv', 'example.missing', builtInViewerId('image')])('rejects v
 it('retains the shared audio viewer exception', () => {
   const audio = { ...tab, fileName: 'track.wav', fileType: 'audio' as const };
   expect(canReceiveTransferFile({ tab: audio, snapshot: snapshot('audio_archive') }, target)).toBe(true);
+});
+
+
+it('attaches a paused audio session to the receiving tab and never queues it for another library', () => {
+  const audio = { ...tab, fileName: 'track.wav', fileType: 'audio' as const };
+  const state = snapshot('audio_archive');
+  vi.mocked(viewerSessionRegistry.getTabTransferSession).mockReturnValueOnce({
+    identity: state.identity, blocked: null, capture: () => state,
+  });
+  media.getState.mockReturnValueOnce({ libraryId: 2, tabId: tab.id, sourceNodeId: 12, hasStarted: true,
+    isPlaying: false, src: 'https://fixture.invalid/track.wav', currentTime: 42 });
+  const session = { kind: 'audio', sessionId: 'play', libraryId: 2, workId: 9, itemId: 12, version: 'v1' };
+  media.captureMediaSession.mockReturnValueOnce(session);
+  const file = describeTransferFile(audio).capture()!;
+  expect(canReceiveTransferFile(file, target)).toBe(true);
+  receiveTransferFile(file, target);
+  expect(media.queue).toHaveBeenCalledWith(tab.id, session);
+  expect(media.ensureSource).toHaveBeenCalledWith('https://fixture.invalid/track.wav', undefined,
+    expect.objectContaining({ activity: { kind: 'audio', libraryId: 2, workId: 9, itemId: 12 } }));
+  expect(media.seekTo).toHaveBeenCalledWith(42);
+  receiveTransferFile({ ...file, mediaSession: { ...file.mediaSession!, libraryId: 3 } }, target);
+  expect(media.queue).toHaveBeenCalledOnce();
+  expect(media.ensureSource).toHaveBeenLastCalledWith('https://fixture.invalid/track.wav', undefined,
+    expect.objectContaining({ activity: undefined }));
 });

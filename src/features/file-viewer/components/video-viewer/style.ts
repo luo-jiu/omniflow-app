@@ -813,6 +813,24 @@ export const VideoViewerWrapper = styled.div`
     color: #fff;
   }
 
+  .playlist-panel-item:has(.playlist-panel-progress) {
+    grid-template-columns: 22px minmax(0, 1fr) 98px 50px;
+  }
+
+  .playlist-panel-progress {
+    font-size: var(--video-font-caption);
+    line-height: 1.2;
+    color: rgba(255, 255, 255, 0.84);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: right;
+  }
+
+  .playlist-panel-progress, .playlist-panel-duration {
+    font-variant-numeric: tabular-nums;
+  }
+
   .playlist-panel-index {
     width: 22px;
     height: 18px;
@@ -838,10 +856,27 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .playlist-panel-duration {
+    text-align: right;
     flex-shrink: 0;
     font-size: 10px;
     line-height: 1;
     color: rgba(255, 255, 255, 0.58);
+  }
+
+  @container video-stage (max-width: 400px) {
+    .playlist-panel-item:has(.playlist-panel-progress) {
+      grid-template-columns: 22px minmax(0, 1fr) auto;
+      grid-template-rows: auto 12px;
+      row-gap: 2px;
+      min-height: 42px;
+    }
+    .playlist-panel-progress {
+      grid-area: 2 / 2;
+      text-align: left;
+    }
+    .playlist-panel-item:has(.playlist-panel-progress) :is(.playlist-panel-index, .playlist-panel-duration) {
+      grid-row: 1 / -1;
+    }
   }
 
   .playlist-panel-load-more {

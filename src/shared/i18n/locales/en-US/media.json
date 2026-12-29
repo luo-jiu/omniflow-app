@@ -33,8 +33,6 @@
   "media.asmr.name": "Name",
   "media.asmr.namePlaceholder": "Enter the collection name",
   "media.asmr.nameRequired": "Enter a name.",
-  "media.asmr.tags": "Tags",
-  "media.asmr.searchTags": "Search library tags",
   "media.asmr.sn": "Serial number",
   "media.asmr.snPlaceholder": "e.g. ASMR-2026-0001",
   "media.asmr.cover": "Cover",
@@ -49,8 +47,12 @@
   "media.asmr.loadFailed": "Couldn’t load collection details.",
   "media.asmr.saved": "ASMR collection updated.",
   "media.asmr.saveFailed": "Couldn’t save the collection.",
+  "media.asmr.saveConflict": "The save conflicted with another change. Your draft is still here. Try saving again.",
   "media.asmr.uncertain": "The save could not be confirmed. Reopen the collection to check before retrying.",
-  "media.asmr.partial": "Saved {fields}. {detail}",
+  "media.asmr.partial": "{fields} saved. {detail}",
+  "media.asmr.conflict": "{field} changed to “{value}”. Your draft is still here.",
+  "media.asmr.conflictCleared": "{field} was cleared. Your draft is still here.",
+  "media.asmr.useLatest": "Use latest value",
   "media.video.openWindow": "Open floating video",
   "media.video.restoreWindow": "Return video to the viewer",
   "media.video.detached": "Playing in a floating window",
@@ -237,5 +239,9 @@
   "media.hls.ffmpeg": "FFmpeg",
   "media.hls.saving": "Saving…",
   "media.hls.autoQualityValue": "Auto · {value}",
-  "media.hls.defaultAudioValue": "Default · {value}"
+  "media.hls.defaultAudioValue": "Default · {value}",
+  "media.video.playlist": "Playlist",
+  "media.video.episodeCount": "{count, plural, one {# episode} other {# episodes}}",
+  "media.video.loadedEpisodes": "{loaded, number}/{total, number} episodes",
+  "media.video.loadMore": "Load more"
 }

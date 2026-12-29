@@ -1,6 +1,6 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { AudioPlayerBrief } from './audio-viewer-presenters';
+import { AudioCover, AudioPlayerBrief } from './audio-viewer-presenters';
 
 vi.mock('@douyinfe/semi-icons', () => ({
   IconChevronDown: () => null,
@@ -9,6 +9,19 @@ vi.mock('@douyinfe/semi-icons', () => ({
 }));
 
 describe('audio player brief interaction', () => {
+  it('falls back to the empty cover after an image error and accepts the next URL', () => {
+    const renderer = TestRenderer.create(<AudioCover coverUrl="old" title="song" />);
+    try {
+      act(() => renderer.root.findByType('img').props.onError());
+      expect(renderer.root.findAllByType('img')).toHaveLength(0);
+      expect(renderer.root.findByType('div').props.className).toContain('is-empty');
+      act(() => renderer.update(<AudioCover coverUrl="renewed" title="song" />));
+      expect(renderer.root.findByType('img').props.src).toBe('renewed');
+    } finally {
+      renderer.unmount();
+    }
+  });
+
   it('lets only the archive cover toggle the expanded player', () => {
     const onToggleExpanded = vi.fn();
     const renderBrief = (expanded: boolean) => (
