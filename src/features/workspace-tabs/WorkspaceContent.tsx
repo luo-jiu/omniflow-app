@@ -36,7 +36,7 @@ export function WorkspaceContent({ id, windowId, host, focused, surfaces, toolba
     };
   }, [viewer, id, routeOpen, windowId]);
   return <WorkspaceSurface id={id} host={host} surfaces={surfaces}>
-    <WorkspaceViewerInputProvider window={host} windowId={windowId} focused={focused}>
+    <WorkspaceViewerInputProvider window={host} windowId={windowId} tabId={id} focused={focused}>
       <FileViewerContext.Provider value={scoped}>
         <LibraryWorkspaceControlsContext.Provider value={controls}>{children}</LibraryWorkspaceControlsContext.Provider>
       </FileViewerContext.Provider>

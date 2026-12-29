@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 interface ViewerInputScope {
   window: Window | null;
   windowId: string;
+  tabId?: string;
   focused: boolean;
 }
 

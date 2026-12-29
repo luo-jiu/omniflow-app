@@ -126,7 +126,8 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
       throw new ApiResponseError(`登录状态已失效，请重新登录 (${diagnosticPath})`, status, code, readApiErrorDetails(body));
     }
 
-    const invalidCommit = options?.requireCommittedResponse && (res?.status !== 200
+    const invalidCommit = options?.requireCommittedResponse && (res?.status !== 200 || !businessSuccess
+      || (code && code !== '0') || (isObject(body) && body.success === false)
       || Object.keys(res.headers ?? {}).some(name => name.toLowerCase() === 'x-omniflow-dry-run'));
     if (invalidCommit || (status >= 400 && !businessSuccess)) {
       const message = getErrorMessage(body, `HTTP error! status: ${status}`);

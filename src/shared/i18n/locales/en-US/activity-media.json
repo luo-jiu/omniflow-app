@@ -1,0 +1,10 @@
+{
+  "activity-media.resume": "Resume at {position}",
+  "activity-media.unavailable": "This mark could not be located. Check whether the original file has changed.",
+  "activity-media.playFailed": "Couldn’t play audio. Try again.",
+  "activity-media.queueFailed": "Couldn’t locate the track. Refresh and try again.",
+  "activity-media.directory": "ASMR folder path",
+  "activity-media.unselected": "No audio selected",
+  "activity-media.collection": "ASMR title",
+  "activity-media.folder": "Folder"
+}

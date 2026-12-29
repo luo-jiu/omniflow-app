@@ -33,7 +33,17 @@ export interface TransferredAudio {
   ownerType: 'default' | 'asmr';
   ownerKey: string | null;
 }
+/** A paused media tab may continue its current play session in the receiving renderer. */
+export interface TransferredMediaSession {
+  kind: 'audio' | 'video';
+  libraryId: number;
+  workId: number;
+  itemId: number;
+  sessionId: string;
+  version: string;
+}
 export interface TransferredFile {
+  mediaSession?: TransferredMediaSession;
   audio?: TransferredAudio;
   tab: FileViewerTab;
   snapshot: ViewerSessionSnapshot | null;

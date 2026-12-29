@@ -1,4 +1,5 @@
 {
+  "viewer.action.markUnavailable": "原件或位置已变化，无法定位这条标记。你的备注仍已保留。",
   "viewer.action.download": "下载",
   "viewer.action.openWindow": "新窗口打开",
   "viewer.action.save": "保存",

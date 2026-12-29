@@ -1,4 +1,5 @@
 {
+  "viewer.action.markUnavailable": "The source or location has changed. Your note is still available in My Marks.",
   "viewer.action.download": "Download",
   "viewer.action.openWindow": "Open in new window",
   "viewer.action.save": "Save",

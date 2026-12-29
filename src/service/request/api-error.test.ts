@@ -109,3 +109,19 @@ it('redacts bookmark response bodies, failures and auth release reasons without 
   expect(runtimeLogger.error).toHaveBeenLastCalledWith(expect.any(String), { operation: 'browser-bookmarks', status: undefined });
   expect(JSON.stringify(vi.mocked(runtimeLogger.debug).mock.calls)).not.toContain('PRIVATE-HISTORY-MARKER');
 });
+
+it('does not follow redirects or accept preview and failed responses on private activity routes', async () => {
+  const path = '/v1/activity/marks';
+  const opts = { requireCommittedResponse: true, privateDiagnosticLabel: 'personal activity' };
+  const ok = { code: '0', data: { groups: [], hasMore: false } };
+  const { fetch } = setup(200, ok);
+  await expect(ipcRequest(path, opts)).resolves.toEqual(ok);
+  expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: 'error' }));
+  fetch.mockResolvedValueOnce({ status: 200, body: ok,
+    headers: { 'content-type': 'application/json', ...{ 'X-OmniFlow-Dry-Run': 'true' } } });
+  await expect(ipcRequest(path, opts)).rejects.toMatchObject({ status: 200 });
+  setup(302, ok);
+  await expect(ipcRequest(path, opts)).rejects.toMatchObject({ status: 302 });
+  setup(200, { ...ok, code: 'ERROR' });
+  await expect(ipcRequest(path, opts)).rejects.toMatchObject({ status: 200 });
+});

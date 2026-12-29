@@ -11,6 +11,7 @@ interface ViewerNodeMenu {
   download?: Handler;
   downloadLabel?: string;
   labels?: ViewerMenuItem[];
+  activity?: ViewerMenuItem[];
   delete?: Handler;
 }
 
@@ -31,6 +32,10 @@ export function buildViewerNodeMenu(t: Translate, actions: ViewerNodeMenu): View
   if (labels.length) {
     if (items.length) items.push({ type: 'divider', key: 'divider-file-labels' });
     items.push(...labels);
+  }
+  if (actions.activity?.length) {
+    if (items.length) items.push({ type: 'divider', key: 'divider-activity' });
+    items.push(...actions.activity);
   }
   if (actions.delete) {
     if (items.length) items.push({ type: 'divider', key: 'divider-delete' });

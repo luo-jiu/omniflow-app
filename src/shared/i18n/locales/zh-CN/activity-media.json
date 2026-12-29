@@ -1,0 +1,10 @@
+{
+  "activity-media.resume": "继续{position}",
+  "activity-media.unavailable": "无法定位这条标记，请检查原件是否有变化。",
+  "activity-media.playFailed": "音频播放失败，请重试。",
+  "activity-media.queueFailed": "无法定位音轨，请刷新后重试。",
+  "activity-media.directory": "ASMR 目录路径",
+  "activity-media.unselected": "未选择音频",
+  "activity-media.collection": "ASMR 作品",
+  "activity-media.folder": "文件夹"
+}
