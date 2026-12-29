@@ -91,7 +91,7 @@ function LibraryTasks({ libraryId }: { libraryId: number }) {
 
   if (list.kind === 'loading') return <TransferPlaceholder text={t('transfer.migrationTasksLoading')} />;
   if (list.kind === 'error') return <TransferPlaceholder icon="alert" text={localizeApiError(list.cause, t, t('transfer.migrationTasksFailed'))} />;
-  if (!list.tasks.length) return <TransferPlaceholder icon="hard-drive" text={t('transfer.migrationEmpty')} />;
+  if (!list.tasks.length) return <TransferPlaceholder icon="empty" text={t('transfer.migrationEmpty')} />;
 
   const counts = new Map<string, number>();
   for (const task of list.tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1);

@@ -753,6 +753,9 @@ export const ContentToolbar = styled.div`
 
     > .toolbar-action-btn { flex-shrink: 0; }
   }
+  &.primary-content-toolbar:has(.workspace-view-toolbar-host [data-toolbar-tabs]) {
+    container: workspace-toolbar / inline-size;
+  }
   .workspace-view-toolbar-host {
     display: flex;
     align-items: center;

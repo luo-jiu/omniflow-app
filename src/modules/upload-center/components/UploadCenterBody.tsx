@@ -14,6 +14,11 @@ import type { UploadTaskSummary } from '@/modules/upload-center/model/upload-tas
 import { formatETA, formatRate } from '@/modules/upload-center/utils';
 
 const Body = styled.div`
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+
   .icon-button {
     ${workspaceToolbarIconButtonStyles}
     flex: none;
@@ -28,8 +33,9 @@ const Body = styled.div`
     background: transparent;
     color: var(--app-text-secondary);
   }
-  .task-icon img { width: 26px; height: 26px; object-fit: contain; }
-  .folder-toggle img { width: 22px; height: 22px; }
+  .task-icon img { width: 20px; height: 20px; object-fit: contain; }
+  .task-icon > span { display: flex; }
+  .folder-toggle img { width: 16px; height: 16px; }
   .folder-toggle {
     width: 100%;
     height: 100%;
@@ -38,7 +44,72 @@ const Body = styled.div`
     color: inherit;
   }
   .folder-toggle:hover { color: var(--app-accent); }
-  .row-count { white-space: nowrap; }
+  .entries { --timing-width: 206px; --actions-width: 76px; }
+  &:lang(en) .entries { --actions-width: 130px; }
+  .row-size, .row-count, .row-detail .error {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row-count { max-width: 70px; }
+  .row-size { width: 156px; text-align: end; }
+  .row-detail {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: var(--timing-width);
+  }
+  /* Keep byte counts aligned when a transfer finishes. Failures can use the empty meter space. */
+  article:not(:has(.meter)) .row-detail {
+    width: calc(var(--timing-width) + var(--transfer-meter-width) + 10px);
+  }
+  .row-timing { width: 100%; }
+  .row-timing > span { width: 88px; text-align: end; }
+  .row-timing > span + span { flex: 1; }
+  .row-detail .error { margin: 0; }
+  .row-detail .error-count { flex: none; }
+  .row-actions { justify-content: flex-end; min-width: var(--actions-width); }
+  .row-actions .task-action {
+    width: auto;
+    padding-inline: 7px;
+    color: var(--app-accent);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .task-action[data-action="cancel"] { color: var(--app-danger-text); }
+  .task-action > :first-child { display: none; }
+  .row-actions:has(.task-action + .task-action) .record-delete:disabled { display: none; }
+
+  @container transfers (max-width: 1080px) {
+    .entries { --timing-width: 88px; }
+    .row-timing > span + span, article:has(.meter) .error-count + .error { display: none; }
+  }
+  @container transfers (max-width: 950px) {
+    .row-actions { min-width: 60px; }
+    .row-actions .task-action { width: 28px; padding: 0; }
+    .task-action > :first-child { display: inline-flex; }
+    .task-action > .action-label, .row-count { display: none; }
+  }
+  @container transfers (max-width: 750px) {
+    .row-size { display: none; }
+    .metrics:not(:has(.row-timing, .error)) { display: none; }
+    article:not(:has(.meter)) .row-detail { width: min(40cqi, 240px); }
+  }
+  @container transfers (max-width: 550px) {
+    .task-info .metrics { display: none; }
+  }
+  @container transfers (max-width: 360px) {
+    .task-heading .status-tag.semi-tag {
+      width: 7px;
+      height: 7px;
+      padding: 0;
+      overflow: hidden;
+      color: transparent;
+      background: var(--tone);
+    }
+    .row-actions { min-width: 0; }
+    .row-actions .record-delete:disabled { display: none; }
+  }
   .tree {
     margin-top: 9px;
     border-top: 1px solid var(--app-border);
@@ -109,9 +180,8 @@ const Body = styled.div`
   }
 
   @container transfers (max-width: 340px) {
-    .tree-row { flex-wrap: wrap; }
-    .tree-left { flex-basis: 120px; }
-    .tree-meta { margin-inline-start: auto; }
+    .tree-meta { grid-template-columns: auto; }
+    .tree-meta span:first-child { display: none; }
   }
 `;
 
@@ -159,7 +229,6 @@ interface UploadGroupStats {
   failed: number;
   success: number;
   canceled: number;
-  latestAt: number;
   // 仅累加 status === 'uploading' 的 task speedBps；其他状态 speedBps 已在 state-machine 里被清零。
   speedBps: number;
 }
@@ -207,7 +276,6 @@ function createEmptyStats(): UploadGroupStats {
     failed: 0,
     success: 0,
     canceled: 0,
-    latestAt: 0,
     speedBps: 0,
   };
 }
@@ -226,7 +294,6 @@ function applyTaskStats(target: UploadGroupStats, task: UploadTask): void {
   const liveStream = unknown && !isRemovableUploadTaskRecord(task);
   if (liveStream) target.unknownSize = true;
   if (!unknown || liveStream) target.uploadedBytes += Number(task.progress.uploadedBytes || 0);
-  target.latestAt = Math.max(target.latestAt, Number(task.updatedAt || task.createdAt || 0));
 
   switch (task.status) {
     case 'queued':
@@ -322,10 +389,8 @@ function buildUploadGroups(tasks: UploadTask[]): UploadGroup[] {
     groupMap.set(group.id, group);
   });
 
-  return Array.from(groupMap.values()).sort((a, b) => {
-    if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt;
-    return sortNames(a.label, b.label);
-  });
+  // getTasks 按入队顺序返回。Map 保留分组首次出现的位置，进度变化和后续分块都不会移动已有分组。
+  return Array.from(groupMap.values()).reverse();
 }
 
 function buildGroupTree(group: UploadGroup, taskMap: Map<string, UploadTask>): GroupTreeData {
@@ -723,10 +788,10 @@ const UploadCenterBody: React.FC = () => {
     Toast.success(t('upload.clearedCount', { count: removedCount }));
   };
 
-  if (!groups.length) return <TransferPlaceholder icon="upload" text={t('upload.empty')} />;
+  if (!groups.length) return <TransferPlaceholder icon="empty" text={t('upload.empty')} />;
   return (
-    <Body>
-      <TransferList total={summary.total} counts={[
+    <Body lang={locale}>
+      <TransferList singleLine total={summary.total} counts={[
         ['running', t('upload.status.uploading'), summary.uploading],
         ['quiet', t('upload.queued'), summary.queued],
         ['paused', t('upload.status.paused'), summary.paused],
@@ -757,8 +822,14 @@ const UploadCenterBody: React.FC = () => {
           const failure = group.firstFailure;
           const fileName = failure && (group.isFolder || group.fileCount > 1) ? getTaskRelativePath(failure) : null;
           const reason = failure && uploadFailureDetail(failure.error, t);
+          const error = fileName && reason ? t('request.error.uploadItemFailed', { fileName, detail: reason }) : reason;
+          const count = group.isFolder || group.fileCount > 1 ? t('upload.itemCount', { count: group.fileCount }) : null;
+          const failedCount = group.failed > 0 && group.fileCount > 1 ? t('upload.feedback.failedCount', { count: group.failed }) : null;
+          const remaining = eta && t('upload.eta', { eta });
+          const label = t(STATUS_LABEL[status]);
+          const details = [group.label, label, count, sizeLabel, speed, remaining, failedCount, error].filter(Boolean).join(' · ');
           return (
-            <TransferRow key={group.id} name={group.label} tone={STATUS_TONE[status]} label={t(STATUS_LABEL[status])}
+            <TransferRow key={group.id} name={group.label} tone={STATUS_TONE[status]} label={label} details={details}
               icon={group.isFolder ? (
                 <button type="button" className="icon-button folder-toggle" aria-label={group.label}
                   aria-expanded={expanded} onClick={() => toggleGroup(group.id)}>
@@ -767,30 +838,35 @@ const UploadCenterBody: React.FC = () => {
                 </button>
               ) : <span aria-hidden="true">{getFileNodeIcon(splitFileBaseNameAndExt(group.label).ext, group.label)}</span>}
               metrics={<>
-                <span className="row-count">{t('upload.itemCount', { count: group.fileCount })}</span>
+                {count && <span className="row-count">{count}</span>}
                 <span className="row-size" title={sizeLabel}>{sizeLabel}</span>
-                {speed && <div className="row-timing">
-                  <span>{speed}</span>
-                  {eta && <span>{t('upload.eta', { eta })}</span>}
-                </div>}
-                {group.failed > 0 && group.fileCount > 1 && (
-                  <span className="error-count">{t('upload.feedback.failedCount', { count: group.failed })}</span>
-                )}
+                <div className="row-detail">
+                  {failedCount && <span className="error-count">{failedCount}</span>}
+                  {error ? <span className="error" title={error}>{error}</span> : speed && <div className="row-timing">
+                    <span>{speed}</span>
+                    {remaining && <span>{remaining}</span>}
+                  </div>}
+                </div>
               </>}
               progress={hasProgress ? { value: percent, precision: 1, label: t('upload.progress', { name: group.label }) } : undefined}
               actions={<>
-                {activeCount > 0 && <Button type="danger" theme="borderless" onClick={() => handleCancelGroup(group)}>
-                  {t('upload.cancel')}
-                </Button>}
+                {activeCount > 0 && <button type="button" className="icon-button task-action" data-action="cancel"
+                  title={t('upload.cancel')} aria-label={t('upload.cancel')} onClick={() => handleCancelGroup(group)}>
+                  <OutlineIcon name="circle-x" inheritColor />
+                  <span className="action-label">{t('upload.cancel')}</span>
+                </button>}
                 {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
-                  <Button theme="borderless" onClick={() => handleRetryGroup(group)}>{t('upload.retry')}</Button>
+                  <button type="button" className="icon-button task-action" data-action="retry"
+                    title={t('upload.retry')} aria-label={t('upload.retry')} onClick={() => handleRetryGroup(group)}>
+                    <OutlineIcon name="refresh" inheritColor />
+                    <span className="action-label">{t('upload.retry')}</span>
+                  </button>
                 )}
                 <button type="button" title={t('upload.removeRecord')} aria-label={t('upload.removeRecord')}
                   className="icon-button record-delete" disabled={removeDisabled} onClick={() => handleRemoveGroupRecords(group)}>
                   <OutlineIcon name="trash" variant="rounded" inheritColor />
                 </button>
               </>}
-              error={fileName && reason ? t('request.error.uploadItemFailed', { fileName, detail: reason }) : reason}
             >
               {group.isFolder && expanded && (
                 <div className="tree">

@@ -1,44 +1,6 @@
-import { useId, type ReactNode } from 'react';
-import styled from 'styled-components';
+import { useId } from 'react';
 
 type RecordsKind = 'transfer' | 'trash';
-
-const Page = styled.section`
-  container: records / inline-size;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 920px;
-  min-width: 0;
-  margin-inline: auto;
-  padding: 6px clamp(0px, 2%, 18px) 24px;
-  color: var(--app-text);
-
-  .records-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    min-height: 112px;
-    margin: 0 4px 12px;
-  }
-  .records-heading > div { min-width: 0; }
-  .records-heading h2 { margin: 0; font-size: 22px; font-weight: 680; line-height: 1.3; }
-  .records-subtitle { margin-top: 12px; font-size: 13px; line-height: 1.55; color: var(--app-text-secondary); }
-  .records-art { flex: none; width: min(35%, 252px); color: var(--app-accent); pointer-events: none; }
-  @container records (max-width: 520px) {
-    .records-heading { min-height: 0; margin: 6px 0 16px; }
-    .records-art { display: none; }
-  }
-`;
-
-export const RecordsPanel = styled.div`
-  min-width: 0;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-surface-large);
-  background: color-mix(in srgb, var(--app-panel) 68%, transparent);
-  overflow: clip;
-  font-variant-numeric: tabular-nums;
-`;
 
 // Keep the paper, folds and flight path legible on custom backgrounds and in both shells.
 export function RecordsArt({ kind }: { kind: RecordsKind }) {
@@ -93,19 +55,4 @@ export function RecordsArt({ kind }: { kind: RecordsKind }) {
       </>}
     </svg>
   );
-}
-
-export function RecordsPage({ kind, title, subtitle, children }: {
-  kind: RecordsKind; title: string; subtitle?: ReactNode; children: ReactNode;
-}) {
-  return <Page>
-    <header className="records-heading">
-      <div>
-        <h2>{title}</h2>
-        {subtitle && <div className="records-subtitle">{subtitle}</div>}
-      </div>
-      <RecordsArt kind={kind} />
-    </header>
-    {children}
-  </Page>;
 }

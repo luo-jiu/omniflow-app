@@ -38,7 +38,7 @@ export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: ${({ $listView }) => $listView ? '12px 10px' : '18px 24px 24px'};
+  padding: 18px 24px 24px;
   display: ${({ $listView }) => $listView ? 'block' : 'flex'};
   container-type: inline-size;
 
@@ -77,6 +77,7 @@ export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
   }
 
   .system-workspace-frame-settings,
+  .system-workspace-frame-uploads,
   .system-workspace-frame-recycle-bin {
     display: flex;
     flex-direction: column;
@@ -173,7 +174,8 @@ export const SystemWorkspaceHeader = styled.div`
 export const SystemWorkspaceBody = styled.div<{ $listView: boolean }>`
   padding: ${({ $listView }) => $listView ? '0' : '18px 0 24px'};
 
-  .system-workspace-frame-recycle-bin & {
+  .system-workspace-frame-recycle-bin &,
+  .system-workspace-frame-uploads & {
     display: flex;
     flex: 1;
     min-height: 0;

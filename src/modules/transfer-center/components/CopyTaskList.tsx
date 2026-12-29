@@ -70,7 +70,7 @@ export default function CopyTaskList({ operationId, libraryId, targetLibraryId =
   if (status?.kind === 'checking') return <TransferPlaceholder icon="loading" text={t('transfer.checkingAccess')} />;
   if (status?.kind === 'error') return <TransferPlaceholder icon="alert" text={localizeApiError(status.cause, t, t('transfer.copyFailed'))} />;
   if (!tasks) return <TransferPlaceholder text={t('transfer.copyLoading')} />;
-  if (!tasks.length) return <TransferPlaceholder icon="copy" text={t('transfer.copyEmpty')} />;
+  if (!tasks.length) return <TransferPlaceholder icon="empty" text={t('transfer.copyEmpty')} />;
 
   const counts = { running: 0, completed: 0, failed: 0, interrupted: 0 };
   for (const task of tasks) counts[task.state]++;

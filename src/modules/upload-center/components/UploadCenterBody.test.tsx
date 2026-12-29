@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TransferRow } from '@/modules/transfer-center/components/TransferList';
 import { createUploadTask } from '@/modules/upload-center/model/upload-task.state-machine';
 import type { UploadTask, UploadTaskEvent } from '@/modules/upload-center/model/upload-task.types';
 import { uploadManager } from '@/utils/uploadManager';
@@ -60,6 +61,21 @@ function updateTasks(tasks: UploadTask[], reason: UploadTaskEvent['type']) {
   });
 }
 
+it('keeps single-file details available when the inline row hides secondary columns', () => {
+  const file = task('clip.mkv', 'uploading', 40, 10);
+  file.meta.relativePath = file.id;
+  vi.mocked(uploadManager.getTasks).mockReturnValue([file]);
+  act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
+  expect(renderer.root.findByProps({ 'data-single-line': true })).toBeTruthy();
+  expect(renderer.root.findAllByProps({ className: 'row-count' })).toHaveLength(0);
+  const details = renderer.root.findByProps({ className: 'task-info' }).props.title;
+  expect(details).toContain('clip.mkv');
+  expect(details).toContain('40 B / 100 B');
+  expect(details).toContain('10 B/s');
+  expect(details).toContain('剩余 6s');
+  expect(renderer.root.findByType('article').props['aria-description']).toBe(details);
+});
+
 it('shows bytes and cancellation without a fictitious total or ETA until a stream reaches EOF', () => {
   const stream = task('clip.mp4', 'uploading', 40, 10);
   stream.meta = { ...stream.meta, streaming: true, fileSize: 0 };
@@ -69,7 +85,7 @@ it('shows bytes and cancellation without a fictitious total or ETA until a strea
   expect(renderer.root.findAllByType('progress')).toHaveLength(0);
   expect(renderer.root.findByProps({ className: 'row-size' }).children).toEqual(['40 B']);
   expect(renderer.root.findByProps({ className: 'row-timing' }).children).toHaveLength(1);
-  expect(renderer.root.findAllByType('button').some(button => button.children.includes('中断'))).toBe(true);
+  expect(renderer.root.findByProps({ 'aria-label': '中断' }).type).toBe('button');
   updateTasks([task('clip.mp4', 'success', 100)], 'SUCCESS');
   expect(renderer.root.findByProps({ className: 'row-size' }).children).toEqual(['100 B']);
 });
@@ -105,7 +121,7 @@ it('keeps progress for unfinished siblings of a failed upload until the folder s
   updateTasks([failed, task('b.png', 'success', 100)], 'SUCCESS');
   expect(renderer.root.findAllByType('progress')).toHaveLength(0);
   expect(renderer.root.findByProps({ className: 'status-tag' }).props.children).toBe('失败');
-  expect(renderer.root.findAllByType('button').some(button => button.children.includes('重试'))).toBe(true);
+  expect(renderer.root.findByProps({ 'aria-label': '重试' }).type).toBe('button');
 });
 
 it('renders English zero, one, and two uploads while preserving their task state', () => {
@@ -172,5 +188,44 @@ it('reports an uncertain receipt without exposing internal details or suggesting
   act(() => { renderer = TestRenderer.create(<I18nProvider locale="en-US"><UploadCenterBody /></I18nProvider>); });
   expect(renderer.root.findByProps({ className: 'error' }).children.join('')).toContain('Check the destination folder first.');
   expect(JSON.stringify(renderer.toJSON())).not.toContain('token=fixture');
-  expect(renderer.root.findAllByType('button').some(button => button.children.includes('Retry'))).toBe(false);
+  expect(renderer.root.findAllByProps({ 'aria-label': 'Retry' })).toHaveLength(0);
+});
+
+it('keeps the newest groups first across alternating progress, completion and remounts', () => {
+  const first = task('one.mkv', 'uploading', 10);
+  const second = task('two.mkv', 'uploading', 5);
+  for (const item of [first, second]) {
+    item.meta.relativePath = item.id;
+    item.createdAt = 100;
+    item.updatedAt = 100;
+  }
+  const names = () => renderer.root.findAllByType(TransferRow).map(row => row.props.name);
+  vi.mocked(uploadManager.getTasks).mockReturnValue([first, second]);
+  act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
+  expect(names()).toEqual(['two.mkv', 'one.mkv']);
+
+  const advanced = { ...first, updatedAt: 101, progress: { ...first.progress, uploadedBytes: 30 } };
+  updateTasks([advanced, second], 'PROGRESS');
+  expect(names()).toEqual(['two.mkv', 'one.mkv']);
+  const next = { ...second, updatedAt: 102, progress: { ...second.progress, uploadedBytes: 15 } };
+  updateTasks([advanced, next], 'PROGRESS');
+  expect(names()).toEqual(['two.mkv', 'one.mkv']);
+  updateTasks([{ ...advanced, updatedAt: 103, status: 'success' }, next], 'SUCCESS');
+  expect(names()).toEqual(['two.mkv', 'one.mkv']);
+  act(() => renderer.unmount());
+  act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
+  expect(names()).toEqual(['two.mkv', 'one.mkv']);
+});
+
+it('places new groups at the top without moving a folder when another chunk arrives', () => {
+  const folder = task('a.jpg', 'uploading', 20);
+  const video = task('clip.mkv', 'uploading', 10);
+  video.meta.relativePath = video.id;
+  const names = () => renderer.root.findAllByType(TransferRow).map(row => row.props.name);
+  vi.mocked(uploadManager.getTasks).mockReturnValue([folder]);
+  act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
+  updateTasks([folder, video], 'START');
+  expect(names()).toEqual(['clip.mkv', 'photos']);
+  updateTasks([folder, video, task('b.jpg', 'queued', 0)], 'START');
+  expect(names()).toEqual(['clip.mkv', 'photos']);
 });
