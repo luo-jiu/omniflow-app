@@ -383,9 +383,11 @@ export const ContentToolbar = styled.div`
         z-index: 2;
         pointer-events: none;
         background: var(--workspace-heading, var(--app-bg));
-        background-attachment: fixed;
         mask-image: ${workspaceHeaderFade(WORKSPACE_HEADER_HEIGHT)};
       }
+      /* Keep the longhand separate. CSSOM drops the var() background when
+         a single rule overrides part of it, leaving detached windows clear. */
+      &::after { background-attachment: fixed; }
     }
   }
 

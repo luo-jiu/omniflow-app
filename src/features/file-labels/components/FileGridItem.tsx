@@ -59,16 +59,21 @@ export function FileGridArtwork({ node, name, previews }: PreviewProps) {
 interface GridItemProps extends PreviewProps, Omit<HTMLAttributes<HTMLElement>, 'children' | 'onDoubleClick' | 'onSelect'> {
   tags?: readonly FileLabelBadge[];
   selected: boolean;
+  activityPosition?: string;
   onClick: MouseEventHandler<HTMLElement>;
   onDoubleClick?: () => void;
 }
 
 // Pages own navigation, selection and menus. Cards own the preview, player and caption.
-export function FileGridItem({ node, name, previews, tags, selected, onClick, onDoubleClick, ...props }: GridItemProps) {
+export function FileGridItem({ node, name, previews, tags, selected, activityPosition, onClick, onDoubleClick, ...props }: GridItemProps) {
   const videoId = getSingleVideoNodeId(node);
   const attributes = previews.getPreviewAttributes(node);
   const artwork = <FileGridArtwork node={node} name={name} previews={previews} />;
-  const caption = <FileGridCaption title={name} tags={tags} />;
+  const title = <FileGridCaption title={name} tags={tags} />;
+  const caption = activityPosition === undefined ? title : <span className="result-caption">
+    {title}
+    <span className="result-position" title={activityPosition || undefined}>{activityPosition}</span>
+  </span>;
   if (videoId) {
     return <FileLabelVideoCard {...props} {...attributes} key={JSON.stringify([videoId, node.previewVideoUpdatedAt ?? node.updatedAt, previews.reloadToken])}
       nodeId={videoId} name={name} tabIndex={props.tabIndex ?? 0} selected={selected}

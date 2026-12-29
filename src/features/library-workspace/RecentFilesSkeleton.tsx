@@ -26,6 +26,10 @@ const Placeholders = styled.div`
   span::after { width: min(40%, 210px); height: 9px; }
   span:nth-child(3n + 2)::after { width: min(28%, 128px); }
 
+  @container file-results (width <= 470px) {
+    &[data-recent-skeleton='list'] span { height: 40px; }
+  }
+
   &[data-recent-skeleton='grid'] {
     ${fileIconGridStyles}
     --file-label-preview-size: 128px;

@@ -83,13 +83,15 @@ import {
 } from './layout-styles';
 import { useSidePanelMotion } from './useSidePanelMotion';
 import { useWorkspaceSidePanel } from './workspace/use-workspace-side-panel';
-import { isLabelTab, panelTabId, recentId } from '@/features/library-workspace/panel-tabs';
+import { isLabelTab, marksId, panelTabId, recentId } from '@/features/library-workspace/panel-tabs';
 import { useFileNavigation } from './workspace/use-file-navigation';
 import { usePanelNavigation, usePanelTabItems } from './workspace/use-panel-navigation';
+import { useMarkNavigation } from './workspace/use-mark-navigation';
 import { useTabClose } from './workspace/use-tab-close';
 import { useWorkspaceTabMenu } from './workspace/use-workspace-tab-menu';
 import { useBrowserAddress, useBrowserFaviconOwner, useBrowserPageState } from './workspace/use-browser-address';
 
+const MarksPage = lazyWorkspaceView(() => import('@/features/personal-activity/marks/MarksPage'));
 const AgentWorkspace = lazyWorkspaceView(() => import('@/features/agent/AgentWorkspace'));
 
 const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) => {
@@ -166,7 +168,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const { activateWorkspaceFileTab, activeTab, handleFileOpen, handleArchiveReturn, returnToArchive,
     showBackToArchive, activeGalleryGridReturn, registerGalleryGridReturn, galleryReturns } =
     useFileNavigation({ tabs, setFileUrl, activateTab }, mainContentId, routeOpen, openFileWorkspace);
-  const viewerReturnLabel = activeGalleryGridReturn ? t('shell.workspace.returnGallery') : t('shell.workspace.returnParent');
 
   useBrowserPageState(address.pageState, faviconCacheOwnerKey);
   const revealMedia = useMediaReveal(
@@ -179,6 +180,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   );
   const openLabelKeys = React.useMemo(() => panelTabs.filter(isLabelTab), [panelTabs]);
   const fileLabels = useLibraryFileLabels(libraryId, openLabelKeys);
+  const marksWindow = locateWorkspaceTab(workspace.layout, marksId)?.windowId ?? 'main';
+  const marks = useMarkNavigation(marksWindow, fileLabels.scopeKey, workspaceTabIds, tabs, directorySidebarRef,
+    routeOpen, origin => openPanelTab('marks', origin), handleFileOpen, activateWorkspaceFileTab);
+  const backToMarks = marks.back(mainContentId, 'main');
+  const viewerReturnLabel = backToMarks ? t('marks.back')
+    : activeGalleryGridReturn ? t('shell.workspace.returnGallery') : t('shell.workspace.returnParent');
   const refreshOpenPreviews = useOpenViewerRefresh(tabs, fileLabels.accountScope, fileLabels.scopeKey, libraryId, backendScope);
   const auxiliaryFileWindows = React.useMemo(() => workspace.windowIds.flatMap(id => {
     const host = workspace.auxiliary.current.get(id)?.window;
@@ -261,7 +268,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     panels, workspaceDisplayMode, labelsByKey, openPanelTab, closePanelTabs, recentTitle, t,
   );
   closeContentsRef.current = closeContents;
-  const { openWorkspaceTabContextMenu, labelReloads, refreshRecent, pageRefreshes } = useWorkspaceTabMenu(
+  const { openWorkspaceTabContextMenu, labelReloads, marksRevision, refreshRecent, pageRefreshes } = useWorkspaceTabMenu(
     workspace, { tabs, reloadActiveTab }, fileLabels.scopeKey, openLabelKeys, directorySidebarRef,
     closeContentsRef, onSelectContent, localFiles.pick,
   );
@@ -404,6 +411,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             trailingSections={<>
               <DirectorySectionAction title={recentTitle}
                 active={isFileWorkspaceActive && (!mainGroup || mainContentId === recentId)} onOpen={openRecentFiles} />
+              {fileLabels.accountScope && <DirectorySectionAction title={t('marks.title')}
+                active={isFileWorkspaceActive && mainContentId === marksId} onOpen={() => openPanelTab('marks')} />}
               {fileLabels.accountScope && (
                 <FileLabelSidebar
                   key={fileLabels.scopeKey}
@@ -503,12 +512,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 >
                   <OutlineIcon name="folder" />
                 </button>
-              ) : workspaceDisplayMode === 'file-viewer' && (activeGalleryGridReturn || showBackToArchive) ? (
+              ) : workspaceDisplayMode === 'file-viewer' && (backToMarks || activeGalleryGridReturn || showBackToArchive) ? (
                 <button
                   type="button"
                   className="toolbar-action-btn is-archive-return"
-                  onClick={activeGalleryGridReturn?.onReturn ?? handleArchiveReturn}
-                  disabled={activeGalleryGridReturn?.disabled}
+                  onClick={backToMarks ?? activeGalleryGridReturn?.onReturn ?? handleArchiveReturn}
+                  disabled={!backToMarks && activeGalleryGridReturn?.disabled}
                   title={viewerReturnLabel}
                   aria-label={viewerReturnLabel}
                 >
@@ -606,7 +615,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           {(hasRecentTab || retainRecent) && renderSurface(recentId, renderRecentFiles(
             recentWindow, recentActive, toolbarForContent(recentId), retainRecent,
           ))}
-          {panelTabs.filter(tab => tab !== 'recent' && !isLabelTab(tab)).map(view =>
+          {fileLabels.accountScope && panelTabs.includes('marks') && renderSurface(marksId,
+            <RetainedWorkspacePane active={visibleContents.has(marksId)}>
+              <MarksPage key={fileLabels.scopeKey} active={visibleContents.has(marksId)}
+                libraryId={libraryId} revision={marksRevision} onOpen={marks.open} />
+            </RetainedWorkspacePane>)}
+          {panelTabs.filter(tab => tab !== 'recent' && tab !== 'marks' && !isLabelTab(tab)).map(view =>
             <React.Fragment key={panelTabId(view)}>{renderSurface(panelTabId(view),
               <RetainedWorkspacePane active={visibleContents.has(panelTabId(view))}>
                 <SystemWorkspace activeView={view as SystemWorkspaceView} libraryId={libraryId}
@@ -650,10 +664,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         const selected = strip?.tabs.find(group => group.id === strip.activeId);
         const currentId = selected && focusedContent(selected);
         const target = tabs.find(tab => tab.id === currentId)?.returnTarget;
+        const returnMarks = marks.back(currentId, id);
         const goBack = currentId ? galleryReturns[currentId]?.onReturn : undefined;
         return <AuxiliaryWorkspaceWindow key={id} {...primaryWindowProps} windowId={id} target={win}
-          returnToGallery={Boolean(goBack)}
-          onReturn={goBack ?? (target ? () => returnToArchive(target, id) : undefined)}
+          returnToMarks={Boolean(returnMarks)} returnToGallery={Boolean(goBack)}
+          onReturn={returnMarks ?? goBack ?? (target ? () => returnToArchive(target, id) : undefined)}
           registerBackdrop={registerBackdrop} onToolbar={setAuxToolbar}/>;
       })}
       {fileLabelPickerFallback}

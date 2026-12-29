@@ -12,6 +12,24 @@ export const FileResultsGrid = styled.ul`
   padding: 10px 3px 3px;
   list-style: none;
   flex: none;
+  .result-caption {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .result-position {
+    font-size: 12px;
+    line-height: 17px;
+    height: 17px;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--app-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
 `;
 
 export const fileResultsScrollStyles = css`
@@ -35,27 +53,48 @@ const resultColumnStyles = css`
   --result-icon-width: 22px;
   --result-icon-gap: 2px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 82px 114px 50px 124px;
+  --position-width: clamp(110px, 21%, 256px);
+  grid-template-columns: minmax(0, 1fr) 82px 114px 50px var(--position-width) 124px;
   column-gap: 12px;
   .result-size, .result-date { text-align: end; }
   .result-date { padding-inline-end: 8px; }
-  @container file-results (width < 655px) {
-    grid-template-columns: minmax(0, 1fr) 94px 46px 124px;
+  .result-position {
+    color: var(--app-text-secondary);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  @container file-results (width < 830px) {
+    grid-template-columns: minmax(0, 1fr) 94px 46px var(--position-width) 124px;
     column-gap: 8px;
     .result-size { display: none; }
   }
-  @container file-results (width < 535px) {
-    grid-template-columns: minmax(0, 1fr) 46px 124px;
+  @container file-results (width < 676px) {
+    grid-template-columns: minmax(0, 1fr) 46px var(--position-width) 124px;
     .result-kind { display: none; }
   }
-  @container file-results (width < 435px) {
-    grid-template-columns: minmax(0, 1fr) 120px;
+  @container file-results (width <= 470px) {
+    grid-template-columns: minmax(0, 1fr) 46px 120px;
     column-gap: 5px;
-    .result-labels { display: none; }
+    .result-open {
+      grid-template-rows: 20px 16px;
+      align-content: center;
+      > .result-entry { grid-area: 1 / 1; }
+      > .result-labels { grid-area: 1 / 2 / -1; }
+      > .result-date { grid-area: 1 / 3 / -1; }
+      > .result-position {
+        grid-area: 2 / 1;
+        padding-inline-start: calc(var(--result-disclosure-width) + var(--result-indent) + var(--result-icon-width) + var(--result-icon-gap));
+        text-align: left;
+      }
+    }
   }
-  @container file-results (width < 350px) {
-    grid-template-columns: minmax(0, 1fr);
-    .result-entry { padding-inline-end: 8px; }
+  @container file-results (width < 364px) {
+    grid-template-columns: minmax(0, 1fr) 46px;
     .result-date { display: none; }
   }
 `;
@@ -70,7 +109,7 @@ export const fileResultsHeaderStyles = css`
   z-index: 2;
   top: 0;
   background: var(--workspace-heading, var(--app-bg));
-  background-attachment: fixed;
+  & { background-attachment: fixed; }
   &::after {
     content: '';
     position: absolute;
@@ -78,15 +117,16 @@ export const fileResultsHeaderStyles = css`
     top: calc(100% + 1px);
     height: 5px;
     background: var(--workspace-heading, var(--app-bg));
-    background-attachment: fixed;
     mask-image: ${workspaceScrollFade(5)};
     pointer-events: none;
   }
+  &::after { background-attachment: fixed; }
 `;
 
 export const FileResultsColumns = styled.div`
   ${fileResultsHeaderStyles}
   ${resultColumnStyles}
+  @container file-results (width <= 470px) { > .result-position { display: none; } }
   > :first-child {
     margin-inline-start: calc(var(--result-disclosure-width) + var(--result-icon-width) + var(--result-icon-gap));
     color: var(--app-text);
@@ -105,6 +145,7 @@ export const FileResultsTile = styled.li`
 export const FileResultsSurface = styled.div`
   ${stripedListStyles}
   --striped-list-row-height: 22px;
+  @container file-results (width <= 470px) { --striped-list-row-height: 40px; }
   position: relative;
   flex: 1 0 auto;
 `;

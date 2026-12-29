@@ -18,6 +18,8 @@ import type { AppLocale } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
 import RecentFilesPage from './RecentFilesPage';
 
+const summaries = vi.hoisted(() => new Map());
+vi.mock('@/features/personal-activity/use-visible-activity', () => ({ useVisibleActivity: () => summaries }));
 const openMenu = vi.hoisted(() => vi.fn());
 const download = vi.hoisted(() => vi.fn());
 vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({ useLibraryDownload: () => download }));
@@ -26,6 +28,7 @@ const { getCover, coverUnavailable } = vi.hoisted(() => ({
   getCover: vi.fn<(id: number) => { url: string } | null>(() => null),
   coverUnavailable: vi.fn<() => boolean>(() => false),
 }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: {} }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronRightStroked: () => null }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
   useViewerContextMenu: () => ({ openMenu, closeMenu: vi.fn(), fallback: null }), ViewerContextMenu: () => null,
@@ -47,7 +50,7 @@ vi.mock('@/features/file-labels/services/file-label-document-preview', async imp
 
 const entry: RecentFileEntry = { libraryId: 3, parentId: 8, id: 12, name: '漫画', path: '/测试/漫画', type: 'dir', builtInType: 'COMIC', openedAt: 1700000000000 };
 let view: TestRenderer.ReactTestRenderer;
-afterEach(() => { act(() => view?.unmount()); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { summaries.clear(); act(() => view?.unmount()); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function mockPreferences(mode?: 'list' | 'grid') {
   const storage = new Map<string, string>();
@@ -529,7 +532,7 @@ it('switches language without replacing selected rows and clears removal errors 
   expect(itemCount()).toBe('1 项');
   expect(view.root.findAllByType('h2')).toHaveLength(0);
   const headings = () => view.root.findByProps({ className: 'result-columns' }).findAllByType('span').map(cell => cell.children[0]);
-  expect(headings()).toEqual(['名称', '大小', '类型', '标签', '打开时间']);
+  expect(headings()).toEqual(['名称', '大小', '类型', '标签', '上次位置', '打开时间']);
   expect(row.findByProps({ className: 'result-kind' }).children).toEqual(['漫画']);
   act(() => row.props.onContextMenu({ clientX: 21, clientY: 30 }));
   await act(() => menuItem('remove-recent').onClick());
@@ -540,7 +543,7 @@ it('switches language without replacing selected rows and clears removal errors 
   act(() => view.update(render('en-US')));
   expect(view.root.findByType('li')).toBe(row);
   expect(row.props.className).toContain('is-selected');
-  expect(headings()).toEqual(['Name', 'Size', 'Type', 'Tags', 'Last opened']);
+  expect(headings()).toEqual(['Name', 'Size', 'Type', 'Tags', 'Last position', 'Last opened']);
   expect(row.findByProps({ className: 'result-kind' }).children).toEqual(['Comic']);
   expect(view.root.findByType('section').props['aria-label']).toBe('Recently opened');
   expect(itemCount()).toBe('1 item');
@@ -606,4 +609,23 @@ it('observes nearby recent rows and updates their overlapping labels when the fi
   expect(read).toHaveBeenLastCalledWith(3, [entry.id]);
   expect(taggedRow.findAllByType(FileLabelSwatch)).toHaveLength(0);
   expect(labels.findAllByProps({ role: 'img' })).toHaveLength(0);
+});
+
+it('keeps one reliable position per recent row and permits single-work corrections without recording an open', () => {
+  mockPreferences('list');
+  const pdf = { ...entry, name: '笔记', type: 'file' as const, ext: 'pdf' };
+  const entries = [pdf, { ...entry, id: 13 }];
+  vi.mocked(useRecentFiles).mockReturnValue({ entries, loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  summaries.set(12, { workId: 12, anchor: { kind: 'pdf', page: 46, totalPages: 128 } });
+  summaries.set(13, { workId: 13, completed: true });
+  const onOpen = vi.fn();
+  act(() => { view = TestRenderer.create(<RecentFilesPage active libraryId={3}
+    backendScope="local" accountScope="test" onOpen={onOpen} />); });
+  const [first, second] = view.root.findAllByType('li');
+  expect(first.findByProps({ className: 'result-position' }).children).toEqual(['第 46 / 128 页']);
+  expect(second.findByProps({ className: 'result-position' }).children).toEqual([]);
+  act(() => first.props.onContextMenu({ clientX: 12, clientY: 30 }));
+  expect(menuItem('activity-completion')).toBeDefined();
+  expect(menuItem('activity-clear')).toBeDefined();
+  expect(onOpen).not.toHaveBeenCalled();
 });

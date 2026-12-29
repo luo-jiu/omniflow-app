@@ -55,9 +55,9 @@ export const fileListHeaderFade = css`
     z-index: -1;
     pointer-events: none;
     background: var(--workspace-heading, var(--app-bg));
-    background-attachment: fixed;
     mask-image: ${workspaceScrollFade(HEADER_FADE_HEIGHT)};
   }
+  &::before { background-attachment: fixed; }
 `;
 export const scrollUnderFileListHeader = (paddingTop: number) =>
   extendScrollTop(`${HEADER_FADE_HEIGHT}px`, paddingTop);

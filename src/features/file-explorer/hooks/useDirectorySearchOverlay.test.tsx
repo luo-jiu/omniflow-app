@@ -4,10 +4,12 @@ import { useDirectorySearchOverlay } from './useDirectorySearchOverlay';
 
 const mocks = vi.hoisted(() => ({
   scope: 'account-a',
+  locate: vi.fn(),
   open: vi.fn(),
   toastError: vi.fn(),
 }));
 
+vi.mock('../services/tree-locate', () => ({ locateNodeInDirectoryTree: mocks.locate }));
 vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: mocks.toastError } }));
 vi.mock('@/service/overlay/overlay.api', () => ({ openOverlaySession: mocks.open }));
 vi.mock('@/features/file-viewer/session/useViewerAccountScope', () => ({
@@ -33,6 +35,7 @@ function pendingSession() {
 
 beforeEach(() => {
   mocks.scope = 'account-a';
+  mocks.locate.mockReset();
   mocks.open.mockReset();
   mocks.toastError.mockReset();
   vi.stubGlobal('window', { electronOverlay: {} });
@@ -54,12 +57,25 @@ describe('目录树搜索浮层', () => {
       openSearch();
       openSearch();
     });
-    expect(mocks.open.mock.calls).toEqual([['directory-search', null]]);
+    expect(mocks.open.mock.calls).toEqual([['directory-search', { libraryId: 3 }]]);
 
     act(() => renderer!.update(<Probe visible={false} />));
     expect(session.cancel).toHaveBeenCalledTimes(1);
     act(() => openSearch());
     expect(mocks.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('只在发起搜索的库中定位，忽略迟到的跨库选择', async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.open.mockReturnValueOnce({ result: new Promise(done => { resolve = done; }), cancel: vi.fn().mockResolvedValue(true) });
+    act(() => { renderer = create(<Probe />); });
+    act(() => openSearch());
+    act(() => renderer!.update(<Probe libraryId={4} />));
+    await act(async () => resolve({ type: 'locate', nodeId: 9 }));
+    expect(mocks.locate).not.toHaveBeenCalled();
+    mocks.open.mockReturnValueOnce({ result: Promise.resolve({ type: 'locate', nodeId: 81 }) });
+    await act(async () => openSearch());
+    expect(mocks.locate).toHaveBeenCalledWith({ libraryId: 4, nodeId: 81 });
   });
 
   it('切账号、切库和卸载各自取消对应会话，旧请求失败不影响新搜索', async () => {

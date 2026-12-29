@@ -225,7 +225,7 @@ export type OverlayResultMap = {
   'create-file': CreateFileResult;
   'delete-confirm': DeleteConfirmResult;
   'directory-context-menu': DirectoryContextMenuResult;
-  'directory-search': { type: 'cancel' };
+  'directory-search': { type: 'cancel' } | { type: 'locate'; nodeId: number };
   'file-label-management': FileLabelManagementResult;
   'file-label-picker': FileLabelPickerResult | { type: 'cancel' };
   'node-properties': NodePropertiesOverlayResult;
@@ -241,7 +241,7 @@ export type OverlayPropsMap = {
   'create-file': CreateFileOverlayProps;
   'delete-confirm': DeleteConfirmOverlayProps;
   'directory-context-menu': DirectoryContextMenuOverlayProps;
-  'directory-search': null;
+  'directory-search': { libraryId: number };
   'file-label-management': FileLabelManagementView;
   'file-label-picker': FileLabelPickerView;
   'node-properties': NodePropertiesOverlayProps;

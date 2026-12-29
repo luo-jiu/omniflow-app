@@ -1,3 +1,6 @@
+import { fileWorkId } from '@/features/personal-activity/file-activity';
+import { activityMenuItems, type ActivitySummary } from '@/features/personal-activity';
+import { isMediaDirectoryType } from '@/shared/file-viewer-types';
 import type { MouseEvent } from 'react';
 import { useViewerContextMenu, type ViewerMenuAction } from '@/components/ui/context-menu/viewer-context-menu';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
@@ -35,7 +38,7 @@ export interface FileResultMenuOptions<Row extends FileResultRow> {
 
 export function useFileResultMenu<Row extends FileResultRow>({
   libraryId, active, scope, revision, onOpen, canOpen, alternateOpen, onReveal, removal,
-}: FileResultMenuOptions<Row>) {
+}: FileResultMenuOptions<Row>, summaries?: ReadonlyMap<number, ActivitySummary>) {
   const { locale, t } = useI18n();
   const { fileLabelPicker } = useLibraryWorkspaceControls();
   const { fallback, closeMenu, openMenu } = useViewerContextMenu(active, JSON.stringify([scope, locale]), libraryId, revision);
@@ -46,6 +49,7 @@ export function useFileResultMenu<Row extends FileResultRow>({
     const targets = [...new Map(rows.map(row => [row.node.id, row])).values()];
     const [first] = targets;
     const single = rows.length === 1;
+    const workId = fileWorkId(first.node);
     const primary: ViewerMenuAction[] = [];
     if (single) {
       if (!canOpen || canOpen(first.node)) primary.push({
@@ -86,6 +90,8 @@ export function useFileResultMenu<Row extends FileResultRow>({
         ? t('files.menu.downloadItems', { count: downloads.length })
         : t('files.menu.downloadSubset', { count: downloads.length, total: targets.length }),
       labels,
+      activity: single && summaries && (first.node.type === 'file' || isMediaDirectoryType(first.node.builtInType?.toUpperCase()))
+        ? activityMenuItems(libraryId, workId, summaries.get(workId), t) : undefined,
     }), point && { x: point.left, y: point.bottom });
   }
   return { fallback, closeMenu, showMenu };

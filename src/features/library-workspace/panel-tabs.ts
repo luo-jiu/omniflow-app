@@ -2,7 +2,7 @@ import type { FileLabelOrderKey } from '@/features/file-labels/services/file-lab
 import type { SystemWorkspaceView } from '@/features/system-workspace/types';
 import { findFileLabelPreset } from '@/shared/file-label-presets';
 
-export type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey | 'recent';
+export type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey | 'recent' | 'marks';
 
 export function isLabelTab(tab: LibraryPanelTab | null): tab is FileLabelOrderKey {
   return typeof tab === 'number' || Boolean(findFileLabelPreset(tab));
@@ -13,3 +13,4 @@ export function panelTabId(tab: LibraryPanelTab) {
 }
 
 export const recentId = panelTabId('recent');
+export const marksId = panelTabId('marks');

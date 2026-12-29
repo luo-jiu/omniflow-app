@@ -1,4 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { filePosition, fileWorkId } from '@/features/personal-activity/file-activity';
+import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import { ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
@@ -61,7 +63,9 @@ export function FileResults(props: FileResultsProps) {
   const isGrid = !!gridStyle;
   const isLabel = props.removal.kind === 'label';
   const { focused, highlighted, setFocusKey, select, selectOne, handleSelectionKey, moveFocus } = selection;
-  const { showMenu, closeMenu, fallback } = useFileResultMenu(props);
+  const activityRows = useMemo(() => items.map(({ node }) => ({ id: node.id, workId: fileWorkId(node) })), [items]);
+  const summaries = useVisibleActivity(tree.viewport, props.libraryId, props.active, activityRows);
+  const { showMenu, closeMenu, fallback } = useFileResultMenu(props, summaries);
   const formatDate = createFileResultDateFormatter(locale);
   const List = isGrid ? FileResultsGrid : FileResultsList;
 
@@ -105,6 +109,7 @@ export function FileResults(props: FileResultsProps) {
     const { node, key } = row;
     const name = fileResultName(node);
     const tags = getTags(row);
+    const position = filePosition(summaries.get(fileWorkId(node)), t);
     const time = getTime(row);
     const date = Number.isFinite(time) ? formatDate(time) : undefined;
     const selected = highlighted.has(key);
@@ -123,11 +128,12 @@ export function FileResults(props: FileResultsProps) {
     };
     const openProps = {
       className: 'result-open', 'aria-label': t('recent.open', { name }),
+      'aria-description': position || undefined,
       title: isGrid && date ? `${node.path || name}\n${date.title}` : node.path || name,
       onClick: click, onDoubleClick: open,
     };
     if (isGrid) return <FileResultsTile key={key}>
-      <FileGridItem {...itemProps} {...openProps} node={node} name={name} tags={tags} previews={previews} selected={selected} />
+      <FileGridItem {...itemProps} {...openProps} node={node} name={name} tags={tags} previews={previews} selected={selected} activityPosition={position} />
     </FileResultsTile>;
 
     const metadataId = `${listId}-${key}`;
@@ -159,6 +165,7 @@ export function FileResults(props: FileResultsProps) {
         </span>
         <span className="result-kind" id={`${metadataId}-kind`} title={kind}>{kind}</span>
         <span className="result-labels" id={`${metadataId}-labels`}><FileLabelDots tags={tags} /></span>
+        <span className="result-position" title={position || undefined}>{position}</span>
         <time className="result-date" dateTime={date && new Date(time).toISOString()} title={date?.title}>{date?.label ?? '—'}</time>
       </button>
     </FileResultsRow>;
@@ -176,6 +183,7 @@ export function FileResults(props: FileResultsProps) {
       <span className="result-size">{t('files.properties.size')}</span>
       <span className="result-kind">{t('tags.results.type')}</span>
       <span className="result-labels">{t('tags.sidebar.title')}</span>
+      <span className="result-position">{t('activity-cards.position')}</span>
       <span className="result-date">{t(isLabel ? 'tags.results.updatedAt' : 'recent.openedAt')}</span>
     </FileResultsColumns>}
     {!isGrid && items.length > 0 ? <FileResultsSurface ref={tree.surface}>
@@ -211,7 +219,8 @@ function PageFooter({ end, tree, visible }: { end: PageEnd; tree: FileResultsPro
 
   if (page && !page.loading && !page.error && !page.cursor && page.entries.length) return null;
   return <ResultsStatus data-inline={depth > 0} style={{ '--result-depth': depth } as CSSProperties}>
-    {page?.error ? <><span role="alert">{t('tags.results.failed')}</span><StatusButton type="button" onClick={() => void pages.load(parentId, keyword)}>{t('common.retry')}</StatusButton></>
+    {page?.invalidFilter ? <span role="alert">{t('tags.results.invalidFilter')}</span>
+      : page?.error ? <><span role="alert">{t('tags.results.failed')}</span><StatusButton type="button" onClick={() => void pages.load(parentId, keyword)}>{t('common.retry')}</StatusButton></>
       : !page || page.loading ? <span role="status">{t('tags.results.loading')}</span>
       : page.cursor ? <StatusButton type="button" ref={buttonRef} onClick={() => void pages.load(parentId, keyword, true)}>{t('tags.results.more')}</StatusButton>
       : <span role="status">{keyword ? t('tags.results.noMatch') : parentId === null ? t('tags.results.empty') : t('tags.results.emptyFolder')}</span>}

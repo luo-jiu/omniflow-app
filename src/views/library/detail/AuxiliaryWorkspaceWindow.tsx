@@ -37,13 +37,14 @@ export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
   target: Window;
   onReturn?: () => void;
   returnToGallery?: boolean;
+  returnToMarks?: boolean;
   registerBackdrop: (id: string, target: WorkspaceBackdropTarget | null) => void;
   onToolbar: (id: string, node: HTMLDivElement | null) => void;
 }) {
   const { t } = useI18n();
   const { onToolbar, windowId } = props;
   const toolbarRef = useCallback((node: HTMLDivElement | null) => onToolbar(windowId, node), [windowId, onToolbar]);
-  const backLabel = t(props.returnToGallery ? 'shell.workspace.returnGallery' : 'shell.workspace.returnParent');
+  const backLabel = t(props.returnToMarks ? 'marks.back' : props.returnToGallery ? 'shell.workspace.returnGallery' : 'shell.workspace.returnParent');
   return createPortal(<FileWindowFrame data-shell-part="frame">
     <WorkspaceBackdrop windowId={windowId} register={props.registerBackdrop} />
     <AuxiliaryWindowShell target={props.target} windowId={props.windowId}>

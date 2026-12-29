@@ -53,13 +53,14 @@ export function usePanelTabItems(
       const id = panelTabId(tab);
       const isLabel = isLabelTab(tab);
       const label = isLabel ? labelsByKey.get(tab) : undefined;
-      const systemView = tab === 'recent' || isLabel ? undefined : systemWorkspaceMeta[tab];
-      const title = tab === 'recent' ? recentTitle : label?.name ?? (systemView && t(systemView.titleKey));
+      const systemView = tab === 'recent' || tab === 'marks' || isLabel ? undefined : systemWorkspaceMeta[tab];
+      const title = tab === 'recent' ? recentTitle : tab === 'marks' ? t('marks.title') : label?.name ?? (systemView && t(systemView.titleKey));
       if (!title) return [];
       return [{
         id,
         title,
         icon: tab === 'recent' ? <OutlineIcon name="recent-files" variant="rounded" inheritColor />
+          : tab === 'marks' ? <OutlineIcon name="bookmark" inheritColor />
           : label ? <FileLabelSwatch color={label.color} presetKey={label.presetKey} /> : systemView?.icon,
         compactIcon: Boolean(label),
         active: workspaceDisplayMode === 'system' && mainContentId === id,

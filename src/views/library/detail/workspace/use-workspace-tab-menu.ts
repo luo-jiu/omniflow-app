@@ -3,7 +3,7 @@ import type { FileViewerContextType } from '@/contexts/file-viewer.context';
 import type { DirectorySidebarHandle } from '@/features/file-explorer';
 import type { FileLabelOrderKey } from '@/features/file-labels/services/file-label-quick-actions';
 import { invalidateRecentFileMetadata } from '@/features/file-viewer/services/recent-files';
-import { panelTabId, recentId } from '@/features/library-workspace/panel-tabs';
+import { marksId, panelTabId, recentId } from '@/features/library-workspace/panel-tabs';
 import { beginWorkspaceSplit, focusedContent, getWorkspaceSplitState, removeWorkspaceSplit, swapWorkspaceSplit } from '@/features/workspace-tabs/layout';
 import type { WorkspaceWindowProps, WorkspaceWindows } from '@/features/workspace-tabs/WorkspaceWindowView';
 import type { WorkspaceTabMenuAction } from '@/service/overlay/types';
@@ -17,8 +17,9 @@ export function useWorkspaceTabMenu(
   onSelectContent: WorkspaceWindowProps['onSelect'], pickLocalFiles: (windowId: string) => void,
 ) {
   const [labelReloads, setLabelReloads] = React.useState<ReadonlyMap<string, number>>(() => new Map());
+  const [marksRevision, refreshMarks] = React.useReducer((version: number) => version + 1, 0);
   const refreshRecent = () => invalidateRecentFileMetadata(scopeKey);
-  const pageRefreshes = new Map<string, () => void>([[recentId, refreshRecent]]);
+  const pageRefreshes = new Map<string, () => void>([[recentId, refreshRecent], [marksId, refreshMarks]]);
   for (const tab of tabs) pageRefreshes.set(tab.id, () => reloadActiveTab(tab.id));
   const labelIds = openLabelKeys.map(panelTabId);
   for (const id of labelIds) {
@@ -79,5 +80,5 @@ export function useWorkspaceTabMenu(
       isCurrent, onTabAction: act,
     });
   };
-  return { openWorkspaceTabContextMenu, labelReloads, refreshRecent, pageRefreshes };
+  return { openWorkspaceTabContextMenu, labelReloads, marksRevision, refreshRecent, pageRefreshes };
 }
