@@ -11,30 +11,46 @@ function measureSettings() {
   if (!scroll?.clientHeight || !toolbar || !tab || !rail.nextElementSibling || !innerWidth || !innerHeight) return null;
   const fade = getComputedStyle(rail.nextElementSibling, '::after');
   const rect = tab.getBoundingClientRect();
+  const recording = scroll.querySelector('[data-settings-section="personalization"] .setting-item:first-of-type input[role="switch"]:enabled');
   return {
-    surface: getComputedStyle(toolbar.parentElement).backgroundColor,
+    surface: fade.backgroundColor,
     toolbar: getComputedStyle(toolbar).backgroundColor,
+    inset: parseFloat(getComputedStyle(toolbar).paddingTop),
     headerBottom: rail.getBoundingClientRect().bottom,
-    fadeHeight: fade.height, fade: fade.backgroundImage, pointerEvents: fade.pointerEvents,
+    fadeHeight: fade.height, fade: fade.maskImage, pointerEvents: fade.pointerEvents,
     scrollTop: scroll.scrollTop, scrollPadding: getComputedStyle(scroll).scrollPaddingTop,
     navigationTop: document.querySelector('.settings-navigation').getBoundingClientRect().top,
+    recording: recording?.checked,
     tabHit: tab.contains(document.elementFromPoint(rect.x + 16, rect.y + rect.height / 2)),
   };
 }
 
+// Only an immersive main window adds a 6px inset. Check both scrollports
+// against their own toolbar, and compare the actual paint over the scroller.
+function checkLayout(view, detached) {
+  assert.ok(detached ? view.inset === 0 : [0, 6].includes(view.inset));
+  assert.equal(view.headerBottom, 75 + view.inset);
+  assert.equal(view.fadeHeight, view.headerBottom + 'px');
+  assert.equal(view.scrollPadding, view.fadeHeight);
+  assert.match(view.fade, /^linear-gradient/);
+  assert.equal(view.pointerEvents, 'none');
+  assert.ok([20, 24].includes(view.navigationTop - view.headerBottom));
+  assert.ok(view.tabHit);
+}
+
 module.exports = async function detachedWorkspace({ wc, js, waitFor, ready, click }) {
   const measure = '(' + measureSettings.toString() + ')()';
+  const checkRecording = process.env.OMNIFLOW_LIBRARY_SMOKE_MARKS === '1';
   await click('.footer-btn[title="设置"], .footer-btn[title="Settings"]', 1);
-  await waitFor(() => js(measure), 'main settings scroll area');
+  await waitFor(async () => {
+    const view = await js(measure);
+    return view && (!checkRecording || view.recording === true);
+  }, 'main settings scroll area');
   await js("document.querySelector('.settings-content-scroll').scrollTop = 160");
   const { x, y } = await ready('[data-workspace-tab-id="system:settings"]', 3);
   const before = await js(measure);
   assert.equal(before.scrollTop, 160);
-  assert.equal(before.fadeHeight, before.headerBottom + 'px');
-  assert.equal(before.scrollPadding, before.fadeHeight);
-  assert.match(before.fade, /^linear-gradient/);
-  assert.equal(before.pointerEvents, 'none');
-  assert.ok(before.tabHit);
+  checkLayout(before, false);
 
   const known = new Set(BrowserWindow.getAllWindows());
   wc.debugger.attach();
@@ -49,9 +65,11 @@ module.exports = async function detachedWorkspace({ wc, js, waitFor, ready, clic
     await send('mouseReleased', 85);
     const after = await waitFor(async () => {
       const result = await child.webContents.executeJavaScript(measure);
-      return result?.scrollTop === before.scrollTop && result;
+      return result?.scrollTop === before.scrollTop && (!checkRecording || result.recording === true) && result;
     }, 'detached settings position');
-    assert.deepEqual(after, before);
+    checkLayout(after, true);
+    assert.equal(after.toolbar, before.toolbar);
+    assert.equal(after.surface, before.surface);
     return { surface: after.surface, fadeHeight: after.fadeHeight, scrollTop: after.scrollTop };
   } finally {
     wc.debugger.detach();

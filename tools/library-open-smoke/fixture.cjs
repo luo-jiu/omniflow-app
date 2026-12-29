@@ -82,7 +82,7 @@ async function measure() {
   // used here and Electron only allows their registration before ready.
   const register = protocol.registerSchemesAsPrivileged;
   protocol.registerSchemesAsPrivileged = schemes =>
-    assert.ok(schemes.every(({ scheme }) => ['omniflow-extension', 'omniflow-preview'].includes(scheme)));
+    assert.ok(schemes.every(({ scheme }) => ['omniflow-extension', 'omniflow-preview', 'omniflow-local-file'].includes(scheme)));
   try {
     await import(pathToFileURL(path.join(appRoot, 'dist-electron/main.js')).href);
   } finally { protocol.registerSchemesAsPrivileged = register; }
@@ -129,7 +129,11 @@ async function measure() {
   await click('[title="返回库列表"],[title="Back to libraries"]', 1);
   const warm = await open({ folder: 901, child: 1100, leaf: 3010, expectRestored: true });
   const sample = { electron: process.versions.electron, platform: process.platform, cold, warm };
+  if (process.env.OMNIFLOW_LIBRARY_SMOKE_MARKS === '1') {
+    sample.marks = await require('./activity-marks.cjs')({ wc, js, waitFor, ready, click, row });
+  }
   if (process.env.OMNIFLOW_LIBRARY_SMOKE_MEMORY_SAVER === '1') {
+    await js(`document.querySelector('${row(1100, 3013)}').scrollIntoView({ block: 'center', behavior: 'instant' })`);
     sample.memorySaver = await require('./memory-saver.cjs')({ wc, js, waitFor, ready, click, row, origin });
   }
   if (process.env.OMNIFLOW_LIBRARY_SMOKE_DETACH === '1') {
