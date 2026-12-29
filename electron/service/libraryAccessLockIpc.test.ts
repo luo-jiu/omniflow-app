@@ -173,7 +173,7 @@ it('scopes the successful device proof, revokes the grant on screen lock and dis
   }
 });
 
-it('selects grants for both copy endpoints even after the ordinary header limit is reached', async () => {
+it('scopes picker, create and transfer requests even after the ordinary header limit is reached', async () => {
   Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'darwin' });
   const { contents, window } = createWindow();
   const event = { sender: contents, senderFrame: contents.mainFrame } as unknown as IpcMainInvokeEvent;
@@ -191,9 +191,25 @@ it('selects grants for both copy endpoints even after the ordinary header limit 
     for (let id = 40; id <= 57; id++) {
       await mocks.ipc.get('library-access:verify')!(event, { ...owner, libraryId: id, ...(id > 40 && { context: 'picker-target' }) }, 'unlock');
     }
-    expect(broker.headerFor(event, `${base}/v1/nodes/335`, ownerHeaders)?.[1].split(',')).toContain(token(40));
+    const nodes = `${base}/v1/nodes`;
+    const ordinary = broker.headerFor(event, `${nodes}/335`, ownerHeaders)?.[1].split(',');
+    expect(ordinary).toContain(token(40));
+    expect(ordinary).not.toContain(token(41));
     expect(broker.headerFor(event, `${base}/v1/nodes/library/41/root`, ownerHeaders)).toEqual([grantHeader, token(41)]);
     expect(broker.headerFor(event, `${base}/v1/nodes/555/children?libraryId=41`, ownerHeaders)).toEqual([grantHeader, token(41)]);
+    const folder = { libraryId: 41, parentId: 555, name: 'New folder', type: 0 };
+    expect(broker.headerFor(event, nodes, ownerHeaders, JSON.stringify(folder))).toEqual([grantHeader, token(41)]);
+    expect(broker.headerFor(event, nodes, ownerHeaders, JSON.stringify({ ...folder, targetLibraryId: 40 })))
+      .toEqual([grantHeader, token(41)]);
+    for (const libraryId of [undefined, null, '41', 0, -1, 41.5, Number.MAX_SAFE_INTEGER + 1, 101]) {
+      expect(broker.headerFor(event, nodes, ownerHeaders, JSON.stringify({ libraryId, targetLibraryId: 40 }))).toBeUndefined();
+    }
+    for (const body of [undefined, folder, '{', 'null']) {
+      expect(broker.headerFor(event, nodes, ownerHeaders, body)).toBeUndefined();
+    }
+    expect(broker.headerFor(event, 'https://other.fixture.invalid/api/v1/nodes', ownerHeaders, JSON.stringify(folder))).toBeUndefined();
+    expect(broker.headerFor(event, 'https://api.fixture.invalid/other/v1/nodes', ownerHeaders, JSON.stringify(folder))).toBeUndefined();
+    expect(broker.headerFor(event, `${nodes}/335`, ownerHeaders, JSON.stringify(folder))?.[1].split(',')).toEqual(ordinary);
     for (const url of [`${base}/v1/nodes/882/copy`, `${base}/v1/nodes/move/batch`]) {
       expect(broker.headerFor(event, url, ownerHeaders, JSON.stringify({ libraryId: 40, targetLibraryId: 41 })))
         .toEqual([grantHeader, [token(40), token(41)].join(',')]);

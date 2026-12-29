@@ -3,15 +3,18 @@ import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import { Button, Spin } from '@douyinfe/semi-ui';
+import { ApiResponseError } from '@/service/request/api-error';
 import { useGridMarquee } from '@/components/ui/use-grid-marquee';
 import type { ListGridMode } from '@/components/ui/list-grid-switch';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ThemeButton, ThemeInput } from '@/components/ui/theme-foundation';
+import { DestinationFolderReceiptError } from '../../services/destination-folder';
 import { mapAudioArchiveChildrenForDisplay } from '../../hooks/use-repository-tree/tree-utils';
 import { getDirectoryBuiltInIcon, getFileNodeIconByParentBuiltInType } from '../../utils/file-node-icon';
 import {
   buildPickerSelection,
   canSelectNode,
+  PickerDirectoryNotFoundError,
   pickerErrorMessage,
   pickerNodeName,
   readPickerBranch,
@@ -25,7 +28,7 @@ import {
   type PickerNode,
 } from './model';
 import { PickerGrid } from './PickerGrid';
-import { PickerHeader, PickerLibrarySelect, type PickerLibrary } from './PickerControls';
+import { PickerFolderForm, PickerHeader, PickerLibrarySelect, type PickerLibrary } from './PickerControls';
 import { PICKER_ROW_HEIGHT, PickerBody, PickerModal } from './style';
 
 export type {
@@ -57,7 +60,8 @@ export interface LibraryNodePickerModalProps {
     parsePath: (input: string) => PickerDirectoryAddress;
     deferTree?: boolean;
     checkingAccess?: boolean;
-    onConfirmDeferred?: (selection: PickerDirectoryAddress & { pathLabel: string }) => void;
+    onUnlock?: () => void;
+    onCreateFolder?: (parentId: number, name: string) => Promise<number>;
     confirmationError?: string;
     confirming?: boolean;
   };
@@ -70,7 +74,7 @@ export interface LibraryNodePickerModalProps {
 type PickerRow = { node: PickerNode; depth: number; unavailable: boolean; fileIcon?: React.ReactNode };
 type PickerSession = { pendingBranches: Map<number, Promise<PickerBranch>> };
 type PathEdit = { draft: string; pending: boolean; error?: string };
-type PendingLibraryPath = PickerDirectoryAddress & { draft: string; request: number };
+type PendingLibraryPath = PickerDirectoryAddress & { draft: string; request: number; expectedId?: number };
 
 const DEFAULT_TITLES: Record<LibraryNodePickerDisplayMode, MessageKey> = {
   folders: 'files.picker.pickFolder',
@@ -114,6 +118,10 @@ function LibraryNodePickerDialog({
   const [gridFolderId, setGridFolderId] = React.useState<number | null>(null);
   const [pathEdit, setPathEdit] = React.useState<PathEdit | null>(null);
   const [deferredAddress, setDeferredAddress] = React.useState<PickerDirectoryAddress | null>(null);
+  const [editingFolder, setEditingFolder] = React.useState(false);
+  const newFolderButtonRef = React.useRef<HTMLButtonElement>(null);
+  const restoreFolderFocusRef = React.useRef(false);
+  const focusNewFolderRef = React.useRef(false);
   const sessionRef = React.useRef<PickerSession | null>(null);
   const lastVisibleAddress = React.useRef<PickerDirectoryAddress | null>(null);
   const pathRequestRef = React.useRef(0);
@@ -127,10 +135,15 @@ function LibraryNodePickerDialog({
   const previousRowsRef = React.useRef<PickerRow[]>([]);
   const rootInBreadcrumb = Boolean(pathNavigation);
   const deferTree = pathNavigation?.deferTree === true;
-  const confirming = Boolean(confirmLoading || pathNavigation?.confirming);
+  const busy = Boolean(confirmLoading || pathNavigation?.confirming);
+  const confirming = busy || editingFolder;
+  const pathError = React.useCallback((error: unknown) => error instanceof PickerDirectoryNotFoundError
+    ? t('files.picker.folderMissing', { name: error.segment }) : pickerErrorMessage(error), [t]);
   const checkingAccess = pathNavigation?.checkingAccess === true;
 
   React.useEffect(() => {
+    setEditingFolder(false);
+    focusNewFolderRef.current = false;
     setRoot(null);
     setGridFolderId(null);
     setBranches(new Map());
@@ -151,7 +164,11 @@ function LibraryNodePickerDialog({
     const lastAddress = lastVisibleAddress.current;
     lastVisibleAddress.current = null;
     if (deferTree) {
-      setDeferredAddress(requestedPath ?? (lastAddress?.libraryId === libraryId ? lastAddress : null));
+      const saved = requestedPath ?? (lastAddress?.libraryId === libraryId
+        ? { ...lastAddress, draft: '/' + lastAddress.segments.join('/'), request: pathRequestRef.current }
+        : null);
+      pendingLibraryPathRef.current = saved;
+      setDeferredAddress(saved);
       setPathEdit(null);
       return undefined;
     }
@@ -193,12 +210,15 @@ function LibraryNodePickerDialog({
               nextBranches.get(id) ?? await reads.readPickerBranch(id, libraryId, displayMode)
             ), isRequestCurrent);
             if (resolved && isRequestCurrent()) {
+              if (requestedPath.expectedId && requestedPath.expectedId !== resolved.target.id) {
+                throw new Error(t('files.picker.folderChanged'));
+              }
               target = resolved.target;
               for (const [id, branch] of resolved.reads) nextBranches.set(id, branch);
               for (const id of resolved.expanded) nextExpanded.add(id);
             }
           } catch (error) {
-            nextPathError = pickerErrorMessage(error);
+            nextPathError = pathError(error);
           }
           if (!isCurrent()) return;
           if (isRequestCurrent()) {
@@ -208,7 +228,7 @@ function LibraryNodePickerDialog({
         }
         setBranches(nextBranches);
         setExpandedIds(nextExpanded);
-        setSelectedId(canSelectNode(target, displayMode) && (displayMode === 'folders' || target.id !== rootId)
+        setSelectedId(!nextPathError && canSelectNode(target, displayMode) && (displayMode === 'folders' || target.id !== rootId)
           ? target.id
           : null);
         setGridFolderId(target.parentId || rootId);
@@ -223,7 +243,7 @@ function LibraryNodePickerDialog({
     return () => {
       sessionRef.current = null;
     };
-  }, [deferTree, displayMode, initialNodeId, libraryId, reads, retry, setSelectedId, visible]);
+  }, [deferTree, displayMode, initialNodeId, libraryId, pathError, reads, retry, setSelectedId, t, visible]);
 
   function readBranch(session: PickerSession, nodeId: number) {
     const pending = session.pendingBranches.get(nodeId);
@@ -304,9 +324,13 @@ function LibraryNodePickerDialog({
   const pathReady = !checkingAccess && (deferTree || root?.libraryId === libraryId && rootBranch?.state === 'ready');
   const deferredSegments = deferredAddress?.libraryId === libraryId ? deferredAddress.segments : [];
   const selectionPath = deferTree ? `/${deferredSegments.join('/')}` : breadcrumbTarget?.pathLabel ?? '/';
-  const confirmable = visible && !confirmDisabled && !checkingAccess && !confirming && !pathEdit && (
-    deferTree ? Boolean(pathNavigation?.onConfirmDeferred) : selection && rootBranch?.state === 'ready' && !selectionBlocker
-  );
+  const selectionReady = visible && !checkingAccess && !confirming && !pathEdit && !deferTree
+    && selection && rootBranch?.state === 'ready';
+  const confirmable = selectionReady && !confirmDisabled && !selectionBlocker;
+  const createFolder = displayMode === 'folders' && pathNavigation?.onCreateFolder;
+  const canCreateFolder = selectionReady && selection?.node.type === 'dir'
+    && (!selectionBlocker || selectionBlocker === 'files.picker.alreadyAtDestination')
+    && branches.get(selection.node.id)?.state !== 'loading';
   const pathInput = pathEdit?.draft ?? selectionPath;
 
   function beginPathEdit() {
@@ -314,8 +338,9 @@ function LibraryNodePickerDialog({
   }
 
   function closePathEdit() {
-    pathRequestRef.current += 1;
-    pendingLibraryPathRef.current = null;
+    const request = ++pathRequestRef.current;
+    pendingLibraryPathRef.current = deferTree && deferredAddress?.libraryId === libraryId
+      ? { ...deferredAddress, draft: selectionPath, request } : null;
     restorePathFocusRef.current = true;
     setPathEdit(null);
   }
@@ -345,8 +370,10 @@ function LibraryNodePickerDialog({
         return;
       }
       if (deferTree) {
+        pendingLibraryPathRef.current = { ...address, draft: pathInput, request };
         setDeferredAddress(address);
-        closePathEdit();
+        restorePathFocusRef.current = true;
+        setPathEdit(null);
         return;
       }
       if (!root || !session || root.libraryId !== libraryId) throw new Error('正在读取目录');
@@ -364,8 +391,62 @@ function LibraryNodePickerDialog({
       setFocusedId(target.id);
       closePathEdit();
     } catch (error) {
-      if (isCurrent()) setPathEdit({ draft: pathInput, pending: false, error: pickerErrorMessage(error) });
+      if (isCurrent()) setPathEdit({ draft: pathInput, pending: false, error: pathError(error) });
     }
+  }
+
+  React.useLayoutEffect(() => {
+    if (!editingFolder && restoreFolderFocusRef.current) {
+      restoreFolderFocusRef.current = false;
+      newFolderButtonRef.current?.focus();
+    }
+  }, [editingFolder]);
+
+  function requireFolderRefresh(message: string) {
+    setEditingFolder(false);
+    setRoot(null);
+    setSelectedId(null);
+    setInitialError(message);
+  }
+
+  async function createSelectedChild(name: string) {
+    const session = sessionRef.current;
+    if (!session || !editingFolder || !createFolder || !selection) return;
+    const parentId = selection.node.id;
+    let id: number;
+    try {
+      id = await createFolder(parentId, name);
+    } catch (error) {
+      if (sessionRef.current !== session) return;
+      if (error instanceof ApiResponseError && error.status === 404) {
+        requireFolderRefresh(t('files.picker.parentUnavailable'));
+      } else if (error instanceof DestinationFolderReceiptError) {
+        requireFolderRefresh(t('files.picker.creationUnconfirmed'));
+      } else {
+        throw error;
+      }
+      return;
+    }
+    if (sessionRef.current !== session) return;
+    // Reload the exact parent. Never resubmit a successful write if the listing is stale.
+    const branch = await reads.readPickerBranch(parentId, libraryId, displayMode).catch(() => null);
+    if (sessionRef.current !== session) return;
+    if (branch?.state !== 'ready' || !branch.nodes.some(node => node.id === id && node.type === 'dir')) {
+      const segments = [...selection.breadcrumb.slice(1).map(crumb => crumb.name), name];
+      pendingLibraryPathRef.current = {
+        libraryId, segments, draft: '/' + segments.join('/'), request: ++pathRequestRef.current, expectedId: id,
+      };
+      requireFolderRefresh(t('files.picker.folderCreatedRefresh'));
+      return;
+    }
+    setEditingFolder(false);
+    focusNewFolderRef.current = true;
+    revealIdRef.current = id;
+    setBranches(previous => new Map(previous).set(parentId, branch));
+    setExpandedIds(previous => new Set(previous).add(parentId));
+    setGridFolderId(parentId);
+    setSelectedId(id);
+    setFocusedId(id);
   }
 
   function getRowElement(id: number) {
@@ -378,7 +459,10 @@ function LibraryNodePickerDialog({
     if (rootInBreadcrumb && revealId === root.id) {
       if (treeRef.current) treeRef.current.scrollTop = 0;
     } else {
-      getRowElement(revealId)?.scrollIntoView?.({ block: 'nearest' });
+      const element = getRowElement(revealId);
+      if (focusNewFolderRef.current) element?.focus();
+      focusNewFolderRef.current = false;
+      element?.scrollIntoView?.({ block: 'nearest' });
     }
     revealIdRef.current = null;
   }, [root, rootInBreadcrumb, rows, viewMode, visible]);
@@ -511,8 +595,13 @@ function LibraryNodePickerDialog({
     if (deferTree) {
       return (
         <div className="picker-status" role="status">
-          <OutlineIcon name="lock" variant="rounded" />
-          {checkingAccess ? t('files.picker.waitAccess') : t('files.picker.checkAccess')}
+          {checkingAccess ? t('files.picker.waitAccess') : (
+            <ThemeButton type="button" aria-label={t('files.picker.unlock')} onClick={pathNavigation?.onUnlock}
+              disabled={confirming || !!pathEdit || !pathNavigation?.onUnlock} aria-busy={busy}>
+              <OutlineIcon name="lock" variant="rounded" inheritColor />
+              {t(busy ? 'files.picker.unlocking' : 'files.picker.unlock')}
+            </ThemeButton>
+          )}
         </div>
       );
     }
@@ -529,7 +618,7 @@ function LibraryNodePickerDialog({
     }
     if (viewMode === 'grid' && gridFolder) {
       return (
-        <div className="picker-tree" ref={treeRef} tabIndex={-1} onPointerDown={marquee.onPointerDown} onDragStart={event => event.preventDefault()}>
+        <div className="picker-tree" {...(editingFolder ? { inert: '' } : {})} ref={treeRef} tabIndex={-1} onPointerDown={marquee.onPointerDown} onDragStart={event => event.preventDefault()}>
           <PickerGrid rows={gridRows} selectedIds={marquee.visibleKeys} focusedId={focusedId}
             displayMode={displayMode} label={title ?? t(DEFAULT_TITLES[displayMode])} branch={gridBranch} onRetry={() => void loadBranch(gridFolder.id)}
             onFocusNode={setFocusedId} onSelect={node => focusRow(node, true)} onOpenFolder={openGridFolder} />
@@ -538,7 +627,7 @@ function LibraryNodePickerDialog({
       );
     }
     return (
-      <div className="picker-tree" role="tree" aria-multiselectable={selectedIds.length > 1 || undefined} aria-label={title} ref={treeRef}>
+      <div className="picker-tree" {...(editingFolder ? { inert: '' } : {})} role="tree" aria-multiselectable={selectedIds.length > 1 || undefined} aria-label={title} ref={treeRef}>
         {rows.map((row, index) => {
           const { node, depth } = row;
           const name = node.id === root.id ? rootLabel : pickerNodeName(node);
@@ -608,25 +697,21 @@ function LibraryNodePickerDialog({
   }
 
   const confirm = () => {
-    if (!confirmable) return;
-    if (deferTree) {
-      pathNavigation?.onConfirmDeferred?.({ libraryId, segments: deferredSegments, pathLabel: selectionPath });
-    } else if (selection) {
-      onConfirm(selection);
-    }
+    if (confirmable && selection) onConfirm(selection);
   };
 
   return (
     <PickerModal
       {...(getPopupContainer && { getPopupContainer })}
       centered
+      closeOnEsc={!editingFolder && !pathEdit}
       title={<PickerHeader title={title ?? t(DEFAULT_TITLES[displayMode])} mode={viewMode} onModeChange={changeView} disabled={confirming} />}
       visible={visible}
       width={700}
       style={{ maxWidth: 'calc(100vw - 32px)' }}
       okText={confirmText ?? t('files.picker.confirm')}
       cancelText={cancelText ?? t('common.cancel')}
-      okButtonProps={{ disabled: !confirmable, loading: confirming }}
+      okButtonProps={{ disabled: !confirmable, loading: busy && !deferTree }}
       onCancel={onCancel}
       onOk={confirm}
       {...(footerStart && { footer: (
@@ -634,7 +719,7 @@ function LibraryNodePickerDialog({
           <div className="picker-footer-start">{footerStart}</div>
           <div className="picker-footer-actions">
             <Button type="tertiary" onClick={onCancel}>{cancelText ?? t('common.cancel')}</Button>
-            <Button type="primary" theme="solid" disabled={!confirmable} loading={confirming} onClick={confirm}>
+            <Button type="primary" theme="solid" disabled={!confirmable} loading={busy && !deferTree} onClick={confirm}>
               {confirmText ?? t('files.picker.confirm')}
             </Button>
           </div>
@@ -690,7 +775,7 @@ function LibraryNodePickerDialog({
               ) : (
                 <div className="picker-relative-path">
                   {selection && selectionPath !== '/' && root && (
-                    <button className="picker-path-root" type="button" aria-label={t('files.picker.selectRoot')} title={t('files.picker.selectRoot')} onClick={() => viewMode === 'grid' ? openGridFolder(root) : focusRow(root, true)}>/</button>
+                    <button className="picker-path-root" disabled={confirming} type="button" aria-label={t('files.picker.selectRoot')} title={t('files.picker.selectRoot')} onClick={() => viewMode === 'grid' ? openGridFolder(root) : focusRow(root, true)}>/</button>
                   )}
                   <button
                     ref={pathDisplayRef}
@@ -732,7 +817,20 @@ function LibraryNodePickerDialog({
             </nav>
           )}
           {disabledReason && !pathEdit && <span className="picker-reason" role="status" title={disabledReason}>{disabledReason}</span>}
+          {createFolder && !deferTree && (
+            <ThemeButton type="button" $variant="quiet" className="picker-add-folder" ref={newFolderButtonRef}
+              aria-label={t('files.menu.newFolder')} title={t('files.picker.newFolderIn', { path: selectionPath })}
+              disabled={!canCreateFolder} onClick={() => { if (canCreateFolder) setEditingFolder(true); }}>
+              <OutlineIcon name="folder-plus" variant="rounded" inheritColor />
+            </ThemeButton>
+          )}
         </div>
+        {editingFolder && selection && !deferTree && (
+          <PickerFolderForm onCreate={createSelectedChild} onCancel={() => {
+            restoreFolderFocusRef.current = true;
+            setEditingFolder(false);
+          }} />
+        )}
         {pathEdit?.error && <div className="picker-path-error" role="alert">{pathEdit.error}</div>}
         {pathNavigation?.confirmationError && <div className="picker-path-error" role="alert">{pathNavigation.confirmationError}</div>}
         {renderContents()}

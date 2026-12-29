@@ -192,17 +192,45 @@ export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
     box-shadow: inset 0 -0.5px 0 var(--app-border);
   }
 
+  .picker-add-folder {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .picker-folder-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 32px;
+    padding-left: 6px;
+    margin-bottom: 4px;
+  }
+
+  .picker-folder-form ~ .picker-tree {
+    height: calc(var(--picker-tree-height) - 36px);
+  }
+
+  .picker-folder-form input,
+  .picker-path-entry input {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .picker-folder-form button {
+    flex: none;
+    height: 28px;
+    white-space: nowrap;
+  }
+
   .picker-path-entry {
     display: flex;
     align-items: center;
     flex: 1;
     min-width: 0;
     gap: 6px;
-  }
-
-  .picker-path-entry input {
-    flex: 1;
-    min-width: 0;
   }
 
   .picker-path-entry button {
@@ -271,7 +299,8 @@ export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
 
   .picker-reason {
     ${textToneStyles('secondary')}
-    max-width: 60%;
+    min-width: 0;
+    max-width: 44%;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -301,7 +330,8 @@ export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
   .picker-crumb-current {
     ${textToneStyles('primary')}
     flex-shrink: 0;
-    max-width: 60%;
+    min-width: 0;
+    max-width: 44%;
     font-weight: 600;
   }
 

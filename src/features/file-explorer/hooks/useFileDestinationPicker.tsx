@@ -5,7 +5,6 @@ import type { LibraryAccessRequest } from '@/shared/library-access-lock';
 import { libraryAccessApi } from '@/service/library-access.api';
 import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '../components/library-node-picker-modal';
 import { fetchRepositories, type Library } from '../services/file.api';
-import { PickerDirectoryNotFoundError, readPickerRoot, readPickerBranch, resolvePickerDirectory, type PickerDirectoryAddress } from '../components/library-node-picker-modal/model';
 import { formatLibraryPath, parseLibraryDirectoryPath } from '../utils/library-path';
 
 interface DestinationRequest {
@@ -25,7 +24,18 @@ interface PendingPicker {
   resolve: (result: Destination | null) => void;
 }
 
+interface PickerState {
+  ticket: PendingPicker;
+  targetId: number;
+  phase: 'checking' | 'locked' | 'unlocking' | 'ready' | 'confirming';
+  error?: MessageKey;
+}
+
 class OriginalMacUnlockRequired extends Error {}
+
+function accessError(error: unknown): MessageKey {
+  return error instanceof OriginalMacUnlockRequired ? 'files.picker.unlockOnOriginalMac' : 'files.picker.accessFailed';
+}
 
 async function ensureLibraryAccess(id: number, isCurrent: () => boolean, context?: LibraryAccessRequest['context']): Promise<boolean> {
   const access = await libraryAccessApi.status(id, context);
@@ -36,24 +46,29 @@ async function ensureLibraryAccess(id: number, isCurrent: () => boolean, context
   return isCurrent() && verified?.unlocked === true;
 }
 
-export function useFileDestinationPicker(libraryId: number, ownerKey: string | null, libraryTitle = '') {
+export function useFileDestinationPicker(
+  libraryId: number, ownerKey: string | null, libraryTitle = '',
+  createFolder?: (libraryId: number, parentId: number, name: string) => Promise<number>,
+) {
   const { t } = useI18n();
   const scope = useMemo(() => ({ libraryId, ownerKey }), [libraryId, ownerKey]);
   const liveScope = useRef<typeof scope | null>(null);
-  const pending = useRef<PendingPicker | null>(null);
+  const pending = useRef<PickerState | null>(null);
   const serial = useRef(0);
-  const [shown, setShown] = useState<PendingPicker | null>(null);
-  const [target, setTarget] = useState<{ key: number; id: number } | null>(null);
-  const [targetAccess, setTargetAccess] = useState<{ target: NonNullable<typeof target>; unlocked: boolean } | null>(null);
+  const [shown, setShown] = useState<PickerState | null>(null);
   const [catalog, setCatalog] = useState<{ key: number; libraries: Library[] } | null>(null);
-  const [confirmation, setConfirmation] = useState<{ key: number; pending: boolean; messageKey?: MessageKey; segment?: string } | null>(null);
-  const checking = useRef<PendingPicker | null>(null);
+
+  // 每次切库、重锁或开始验证都立即废弃旧回调，不能等下一次渲染才拦截重复提交。
+  const show = useCallback((next: PickerState | null) => {
+    pending.current = next;
+    setShown(next);
+  }, []);
 
   useLayoutEffect(() => {
     liveScope.current = scope;
     return () => {
       liveScope.current = null;
-      pending.current?.resolve(null);
+      pending.current?.ticket.resolve(null);
       pending.current = null;
     };
   }, [scope]);
@@ -63,15 +78,15 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
       return Promise.resolve(null);
     }
     return new Promise(resolve => {
-      pending.current?.resolve(null);
+      pending.current?.ticket.resolve(null);
       const ticket = { key: ++serial.current, scope, request, resolve };
-      pending.current = ticket;
-      setShown(ticket);
+      show({ ticket, targetId: libraryId, phase: 'ready' });
     });
-  }, [scope]);
+  }, [scope, libraryId, show]);
 
-  const ticket = shown?.scope === scope ? shown : null;
-  const targetLibraryId = ticket && target?.key === ticket.key ? target.id : libraryId;
+  const picker = shown?.ticket.scope === scope ? shown : null;
+  const ticket = picker?.ticket;
+  const targetLibraryId = picker?.targetId ?? libraryId;
   const listedLibraries = catalog && catalog.key === ticket?.key ? catalog.libraries : [];
   const libraries = listedLibraries.map(item => ({ id: item.id, name: item.name, locked: item.accessLocked }));
   if (!libraries.some(item => item.id === libraryId)) {
@@ -80,46 +95,62 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
   const targetLibrary = libraries.find(item => item.id === targetLibraryId);
   const isSameLibrary = targetLibraryId === libraryId;
 
-  const protectedTarget = !isSameLibrary && targetLibrary?.locked ? target : null;
-  const observedAccess = protectedTarget && targetAccess?.target === protectedTarget ? targetAccess : null;
+  const deferTree = picker?.phase === 'checking' || picker?.phase === 'locked' || picker?.phase === 'unlocking';
+  const confirming = picker?.phase === 'unlocking' || picker?.phase === 'confirming';
 
-  useEffect(() => {
-    if (!protectedTarget) return;
-    let current = true;
-    let relocked = false;
-    const publish = (unlocked: boolean) => {
-      if (current) setTargetAccess({ target: protectedTarget, unlocked });
-    };
-    const unsubscribe = libraryAccessApi.onRelock(ids => {
-      if (ids.includes(protectedTarget.id)) {
-        relocked = true;
-        publish(false);
+  // 打开选择器后仓库也可能刚加锁。切走再切回时不能沿用列表里的旧标记。
+  const markLocked = useCallback((ids: readonly number[]) => {
+    setCatalog(previous => {
+      if (!previous || previous.key !== ticket?.key) return previous;
+      const libraries = previous.libraries.map(item => ids.includes(item.id) ? { ...item, accessLocked: true } : item);
+      return { ...previous, libraries };
+    });
+  }, [ticket]);
+
+  useLayoutEffect(() => {
+    if (!ticket) return;
+    return libraryAccessApi.onRelock(ids => {
+      const current = pending.current;
+      if (current?.ticket !== ticket) return;
+      if (ids.includes(libraryId)) {
+        show(null);
+        ticket.resolve(null);
+      } else {
+        markLocked(ids);
+        if (ids.includes(current.targetId)) show({ ticket, targetId: current.targetId, phase: 'locked' });
       }
     });
-    void libraryAccessApi.status(protectedTarget.id, 'picker-target').then(
-      access => publish(!relocked && access.unlocked),
-      () => publish(false),
+  }, [ticket, libraryId, show, markLocked]);
+
+  useEffect(() => {
+    if (picker?.phase !== 'checking') return;
+    void libraryAccessApi.status(picker.targetId, 'picker-target').then(
+      access => {
+        if (pending.current === picker) show({ ...picker, phase: access?.unlocked === true ? 'ready' : 'locked' });
+      },
+      () => {
+        if (pending.current === picker) show({ ...picker, phase: 'locked', error: 'files.picker.accessFailed' });
+      },
     );
-    return () => {
-      current = false;
-      unsubscribe?.();
-    };
-  }, [protectedTarget]);
+  }, [picker, show]);
 
   useEffect(() => {
     if (!ticket) return;
     let current = true;
     void (async () => {
-      const loaded = new Map<number, Library>();
       let cursor: number | undefined;
       try {
         while (current) {
           const items = await fetchRepositories(cursor, 50);
           if (!current) return;
-          for (const item of items) {
-            if (Number.isSafeInteger(item.id) && item.id > 0) loaded.set(item.id, item);
-          }
-          setCatalog({ key: ticket.key, libraries: [...loaded.values()] });
+          setCatalog(previous => {
+            const existing = previous?.key === ticket.key ? previous.libraries : [];
+            const loaded = new Map(existing.map(item => [item.id, item]));
+            for (const item of items) {
+              if (Number.isSafeInteger(item.id) && item.id > 0 && !loaded.has(item.id)) loaded.set(item.id, item);
+            }
+            return { key: ticket.key, libraries: [...loaded.values()] };
+          });
           const next = items.at(-1)?.id;
           if (items.length < 50 || !next || next === cursor) return;
           cursor = next;
@@ -132,9 +163,8 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
   }, [ticket]);
 
   function finish(result: Destination | null) {
-    if (!ticket || pending.current !== ticket) return;
-    pending.current = null;
-    setShown(null);
+    if (!ticket || pending.current?.ticket !== ticket) return;
+    show(null);
     ticket.resolve(result);
   }
 
@@ -151,51 +181,54 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
 
   const isCopy = ticket?.request.operation === 'copy';
 
-  async function confirmDestination(
-    choice: LibraryNodePickerSelection | (PickerDirectoryAddress & { pathLabel: string }),
-  ) {
-    if (!ticket || pending.current !== ticket || checking.current === ticket) return;
-    if ('node' in choice) {
-      if (destinationDisabledReason(choice)) return;
-    } else if (choice.libraryId !== targetLibraryId || isSameLibrary || (protectedTarget && !observedAccess)) return;
-    const isCurrent = () => pending.current === ticket;
-    checking.current = ticket;
+  async function unlockTarget() {
+    if (picker?.phase !== 'locked' || pending.current !== picker || isSameLibrary) return;
+    const attempt: PickerState = { ...picker, phase: 'unlocking', error: undefined };
+    show(attempt);
+    const isCurrent = () => pending.current === attempt;
     try {
-      if (!isSameLibrary || targetLibrary?.locked) {
-        setConfirmation({ key: ticket.key, pending: true });
-        if (!isSameLibrary && !await ensureLibraryAccess(libraryId, isCurrent)) return;
-        if (!await ensureLibraryAccess(targetLibraryId, isCurrent, isSameLibrary ? undefined : 'picker-target')) return;
-      }
-      let id: number;
-      if ('node' in choice) {
-        id = choice.node.id;
-      } else {
-        const root = await readPickerRoot(targetLibraryId);
-        if (!isCurrent()) return;
-        const resolved = await resolvePickerDirectory(root, choice.segments,
-          directoryId => readPickerBranch(directoryId, targetLibraryId, 'folders'), isCurrent);
-        if (!isCurrent() || !resolved) return;
-        id = resolved.target.id;
-      }
-      finish({ id, libraryId: targetLibraryId, pathLabel: !isSameLibrary && targetLibrary
-        ? formatLibraryPath(targetLibrary.name, choice.pathLabel) : choice.pathLabel });
+      const unlocked = await ensureLibraryAccess(targetLibraryId, isCurrent, 'picker-target');
+      if (isCurrent()) show({ ...attempt, phase: unlocked ? 'ready' : 'locked' });
     } catch (error) {
-      if (pending.current === ticket) {
-        if (error instanceof PickerDirectoryNotFoundError) {
-          setConfirmation({ key: ticket.key, pending: false, messageKey: 'files.picker.folderMissing', segment: error.segment });
-        } else {
-          const messageKey = error instanceof OriginalMacUnlockRequired ? 'files.picker.unlockOnOriginalMac' : 'files.picker.accessFailed';
-          setConfirmation({ key: ticket.key, pending: false, messageKey });
-        }
-      }
-    } finally {
-      if (checking.current === ticket) checking.current = null;
-      setConfirmation(current => current?.key === ticket.key && current.pending ? null : current);
+      if (isCurrent()) show({ ...attempt, phase: 'locked', error: accessError(error) });
     }
   }
 
-  const currentConfirmation = confirmation?.key === ticket?.key ? confirmation : null;
-  const destinationPicker = ticket && (
+  async function confirmDestination(choice: LibraryNodePickerSelection) {
+    if (picker?.phase !== 'ready' || pending.current !== picker || destinationDisabledReason(choice)) return;
+    if (!isSameLibrary || targetLibrary?.locked) {
+      const attempt: PickerState = { ...picker, phase: 'confirming', error: undefined };
+      show(attempt);
+      const isCurrent = () => pending.current === attempt;
+      let checkingTarget = false;
+      try {
+        const sourceReady = await ensureLibraryAccess(libraryId, isCurrent);
+        if (!isCurrent()) return;
+        if (!sourceReady) {
+          show({ ...attempt, phase: 'ready' });
+          return;
+        }
+        if (!isSameLibrary) {
+          checkingTarget = true;
+          const access = await libraryAccessApi.status(targetLibraryId, 'picker-target');
+          if (!isCurrent()) return;
+          // 目标重新上锁后必须重新选定并确认，不能把一次解锁当作提交。
+          if (!access.unlocked) {
+            markLocked([targetLibraryId]);
+            show({ ...attempt, phase: 'locked' });
+            return;
+          }
+        }
+      } catch (error) {
+        if (isCurrent()) show({ ...attempt, phase: checkingTarget ? 'locked' : 'ready', error: accessError(error) });
+        return;
+      }
+    }
+    finish({ id: choice.node.id, libraryId: targetLibraryId, pathLabel: !isSameLibrary && targetLibrary
+      ? formatLibraryPath(targetLibrary.name, choice.pathLabel) : choice.pathLabel });
+  }
+
+  const destinationPicker = picker && ticket && (
     <LibraryNodePickerModal
       key={ticket.key}
       libraryId={targetLibraryId}
@@ -206,16 +239,22 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
       pathNavigation={{
         libraries,
         onLibrarySelect: id => {
-          if (checking.current === ticket || !libraries.some(item => item.id === id)) return;
-          setConfirmation(null);
-          setTarget({ key: ticket.key, id });
+          const selected = libraries.find(item => item.id === id);
+          if (pending.current !== picker || confirming || !selected || id === targetLibraryId) return;
+          show({ ticket, targetId: id, phase: id !== libraryId && selected.locked ? 'checking' : 'ready' });
         },
         parsePath: input => parseLibraryDirectoryPath(input, targetLibraryId, libraries),
-        deferTree: !isSameLibrary && targetLibrary?.locked === true && !observedAccess?.unlocked,
-        checkingAccess: Boolean(protectedTarget && !observedAccess),
-        confirming: currentConfirmation?.pending,
-        confirmationError: currentConfirmation?.messageKey && t(currentConfirmation.messageKey, { name: currentConfirmation.segment }),
-        onConfirmDeferred: address => void confirmDestination(address),
+        deferTree,
+        checkingAccess: picker.phase === 'checking',
+        confirming,
+        confirmationError: picker.error && t(picker.error),
+        onUnlock: () => void unlockTarget(),
+        onCreateFolder: createFolder && (async (parentId, name) => {
+          if (picker.phase !== 'ready' || pending.current !== picker) throw new Error(t('files.picker.accessFailed'));
+          const id = await createFolder(targetLibraryId, parentId, name);
+          if (pending.current !== picker) throw new Error(t('files.picker.accessFailed'));
+          return id;
+        }),
       }}
       initialNodeId={isSameLibrary ? ticket.request.currentParentId : null}
       unavailableSubtreeId={isSameLibrary ? ticket.request.sourceFolderId : undefined}

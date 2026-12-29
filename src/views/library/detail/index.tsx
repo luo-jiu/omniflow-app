@@ -25,6 +25,7 @@ import { FileLabelDisplayPreferences, FileLabelResults } from '@/features/file-l
 import { FileLabelSidebar } from '@/features/file-labels/components/FileLabelSidebar';
 import { useViewerLabelPicker } from './workspace/use-viewer-label-picker';
 import { useFileDestinationPicker } from '@/features/file-explorer/hooks/useFileDestinationPicker';
+import { destinationFolderCreator } from '@/features/file-explorer/services/destination-folder';
 import { usePanelLabelManagement } from './workspace/use-workspace-label-actions';
 import { useWorkspaceFileLabelBadges } from '@/features/file-labels/hooks/useWorkspaceFileLabelBadges';
 import { getFileLabelOrderKey } from '@/features/file-labels/services/file-label-quick-actions';
@@ -185,6 +186,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }), [workspace.auxiliary, workspace.windowIds]);
   const { destinationPicker, pickFileDestination } = useFileDestinationPicker(
     libraryId, fileLabels.accountScope ? fileLabels.scopeKey : null, libraryTitle,
+    destinationFolderCreator(fileLabels.accountScope, backendScope),
   );
   const nativeViewsObscured = destinationPicker !== null;
   const labelsByKey = React.useMemo(() => new Map(fileLabels.labels.map(tag => [getFileLabelOrderKey(tag), tag])), [fileLabels.labels]);

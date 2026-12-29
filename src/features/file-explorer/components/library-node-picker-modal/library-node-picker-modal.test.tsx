@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiResponseError } from '@/service/request/api-error';
 import type { CompactModal } from '@/components/ui/compact-modal';
 import LibraryNodePickerModal, { type LibraryNodePickerNode } from './index';
 import { useFileDestinationPicker, type PickFileDestination } from '../../hooks/useFileDestinationPicker';
@@ -12,6 +13,7 @@ const api = vi.hoisted(() => ({
   list: vi.fn(),
   status: vi.fn(),
   verify: vi.fn(),
+  createFolder: vi.fn(),
   onRelock: vi.fn(),
 }));
 
@@ -321,42 +323,50 @@ describe('LibraryNodePickerModal', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it('switches to the library named in a path and defers the locked path until confirmation', async () => {
-    const onConfirmDeferred = vi.fn();
+  it('switches to the library named in a path and retains a locked path for explicit unlocking', async () => {
+    const onUnlock = vi.fn();
     await renderPicker({ pathNavigation });
     expect(renderer!.root.findAllByProps({ 'aria-label': '已上锁' })).toHaveLength(1);
     await typePath('私有:///未公开/录音');
     await locate();
     expect(pathNavigation.onLibrarySelect).toHaveBeenCalledWith(4);
-    expect(onConfirmDeferred).not.toHaveBeenCalled();
+    expect(onUnlock).not.toHaveBeenCalled();
     await renderPicker({
       libraryId: 4,
-      pathNavigation: { ...pathNavigation, deferTree: true, onConfirmDeferred },
+      pathNavigation: { ...pathNavigation, deferTree: true, onUnlock },
     });
     expect(api.root).toHaveBeenCalledTimes(1);
     expect(textContent(displayedPath())).toBe('/未公开/录音');
-    expect(onConfirmDeferred).not.toHaveBeenCalled();
+    expect(onUnlock).not.toHaveBeenCalled();
     await confirm();
-    expect(onConfirmDeferred).toHaveBeenCalledWith({ libraryId: 4, segments: ['未公开', '录音'], pathLabel: '/未公开/录音' });
+    expect(confirmButton().props.disabled).toBe(true);
+    expect(onUnlock).not.toHaveBeenCalled();
+    await clickButton('解锁以浏览');
+    expect(onUnlock).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it('keeps a locked destination deferred when using the dropdown and changing views', async () => {
-    const onConfirmDeferred = vi.fn();
+    const onUnlock = vi.fn();
     await renderPicker({ pathNavigation });
     await clickButton('紧凑网格');
     const select = renderer!.root.find(node => node.type === 'div' && node.props['aria-labelledby'] !== undefined
       && typeof node.props.onChange === 'function');
     await act(async () => select.props.onChange(4));
     expect(pathNavigation.onLibrarySelect).toHaveBeenCalledWith(4);
-    await renderPicker({ libraryId: 4, pathNavigation: { ...pathNavigation, deferTree: true, onConfirmDeferred } });
+    await renderPicker({ libraryId: 4, pathNavigation: { ...pathNavigation, deferTree: true, onUnlock } });
     await clickButton('列表');
     await clickButton('紧凑网格');
-    expect(textContent(renderer!.root.findByProps({ role: 'status' }))).toContain('确认时检查仓库访问权限');
+    expect(textContent(renderer!.root.findByProps({ role: 'status' }))).toContain('解锁以浏览');
     expect(api.root).toHaveBeenCalledTimes(1);
     expect(api.children).toHaveBeenCalledTimes(1);
-    expect(onConfirmDeferred).not.toHaveBeenCalled();
+    expect(onUnlock).not.toHaveBeenCalled();
     await confirm();
-    expect(onConfirmDeferred).toHaveBeenCalledWith({ libraryId: 4, segments: [], pathLabel: '/' });
+    expect(confirmButton().props.disabled).toBe(true);
+    expect(onUnlock).not.toHaveBeenCalled();
+    await clickButton('解锁以浏览');
+    expect(onUnlock).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it('selects the typed nested directory after switching to an unlocked library', async () => {
@@ -388,7 +398,7 @@ describe('file destination picker', () => {
   let pick: PickFileDestination;
 
   function Host({ owner }: { owner: string }) {
-    const { destinationPicker, pickFileDestination } = useFileDestinationPicker(libraryId, owner, 'win');
+    const { destinationPicker, pickFileDestination } = useFileDestinationPicker(libraryId, owner, 'win', api.createFolder);
     pick = pickFileDestination;
     return destinationPicker;
   }
@@ -447,13 +457,115 @@ describe('file destination picker', () => {
     await locate();
     await select('备份');
     unlocked = false;
-    await act(async () => api.onRelock.mock.calls[0][0]([4]));
+    await act(async () => api.onRelock.mock.calls.at(-1)![0]([4]));
     expect(findRow('备份')).toBeUndefined();
     expect(textContent(displayedPath())).toBe('/备份');
-    api.verify.mockResolvedValueOnce({ unlocked: true });
+    api.verify.mockImplementationOnce(async () => { unlocked = true; return { unlocked }; });
+    await clickButton('解锁以浏览');
+    expect(row('备份').props['aria-selected']).toBe(true);
     await confirm();
     expect(api.verify.mock.calls).toEqual([[4, 'unlock', 'picker-target']]);
     expect(await result).toEqual({ id: 41, libraryId: 4, pathLabel: '私有:///备份' });
+  });
+
+  async function changeName(value: string) {
+    const input = renderer!.root.find(node => node.type === 'input' && node.props['aria-label'] === '文件夹名称');
+    await act(async () => input.props.onChange({ currentTarget: { value } }));
+  }
+
+  it('allows unlocking after a cancelled check and resolves the path before creating in the other library', async () => {
+    let granted = false;
+    api.list.mockResolvedValue([{ id: 3, name: 'win' }, { id: 4, name: '私有', accessLocked: true }]);
+    api.status.mockImplementation(async id => ({ unlocked: id === 3 || granted, supported: true }));
+    api.verify.mockResolvedValueOnce({ unlocked: false }).mockImplementationOnce(async () => {
+      granted = true;
+      return { unlocked: true };
+    });
+    api.root.mockImplementation(async id => id === 4 ? 40 : rootId);
+    const folder = { id: 41, parentId: 40, libraryId: 4, type: 'dir', name: '备份' };
+    api.children.mockImplementation(async id => id === 40 ? [folder]
+      : id === 41 ? [{ ...folder, id: 42, parentId: 41, name: '一月' }] : []);
+    api.createFolder.mockResolvedValueOnce(42);
+    await mount();
+    const { result } = await open('move', rootId);
+    await typePath('私有:///');
+    await locate();
+    await typePath('/备份');
+    await locate();
+    await clickButton('解锁以浏览');
+    expect(api.root).not.toHaveBeenCalledWith(4);
+    expect(confirmButton().props.disabled).toBe(true);
+    await clickButton('解锁以浏览');
+    expect(row('备份').props['aria-selected']).toBe(true);
+    await clickButton('新建文件夹');
+    expect(confirmButton().props.disabled).toBe(true);
+    await changeName(' 一月 ');
+    await locate();
+    expect(api.createFolder.mock.calls).toEqual([[4, 41, '一月']]);
+    expect(row('一月').props['aria-selected']).toBe(true);
+    expect(textContent(displayedPath())).toBe('备份/一月');
+    await confirm();
+    expect(await result).toEqual({ id: 42, libraryId: 4, pathLabel: '私有:///备份/一月' });
+  });
+
+  it('allows creating under a no-op move parent in grid mode but blocks source descendants', async () => {
+    await mount();
+    const { result } = await open('move', rootId, collection.id);
+    expect(confirmButton().props.disabled).toBe(true);
+    await select('素材');
+    await clickButton('新建文件夹');
+    expect(renderer!.root.findAllByType('form')).toHaveLength(0);
+    await clickButton('选择仓库根目录');
+    await clickButton('紧凑网格');
+    await clickButton('新建文件夹');
+    await changeName('新目录');
+    api.createFolder.mockResolvedValueOnce(20);
+    api.children.mockResolvedValueOnce([collection, { ...collection, id: 20, name: '新目录' }]);
+    await locate();
+    expect(api.createFolder.mock.calls).toEqual([[3, rootId, '新目录']]);
+    expect(gridTile(20).props['aria-pressed']).toBe(true);
+    await confirm();
+    expect(await result).toEqual({ id: 20, libraryId, pathLabel: '/新目录' });
+  });
+
+  it('requires a refresh when a previously selected parent disappears', async () => {
+    await mount();
+    await open('copy', rootId);
+    await select('素材');
+    await clickButton('新建文件夹');
+    await changeName('新目录');
+    api.createFolder.mockRejectedValueOnce(new ApiResponseError('Not found', 404));
+    await locate();
+    expect(confirmButton().props.disabled).toBe(true);
+    expect(textContent(renderer!.root.findByProps({ role: 'alert' }))).toContain('上级目录已不可用');
+    expect(api.createFolder.mock.calls).toEqual([[libraryId, collection.id, '新目录']]);
+  });
+
+  it.each([20, 21])('refreshes without resubmitting and only selects the created ID (received %i)', async readId => {
+    await mount();
+    await open('copy', rootId);
+    await clickButton('新建文件夹');
+    await changeName('../无效');
+    await locate();
+    expect(api.createFolder).not.toHaveBeenCalled();
+    await changeName('素材');
+    api.createFolder.mockRejectedValueOnce(new Error('Conflict'));
+    await locate();
+    expect(renderer!.root.findByProps({ role: 'alert' })).toBeDefined();
+    await changeName('新目录');
+    api.createFolder.mockResolvedValueOnce(20);
+    api.children.mockRejectedValueOnce(new Error('Unavailable'));
+    await locate();
+    expect(confirmButton().props.disabled).toBe(true);
+    expect(textContent(renderer!.root.findByProps({ role: 'alert' }))).toContain('文件夹已创建');
+    expect(renderer!.root.findAllByType('form')).toHaveLength(0);
+    expect(api.createFolder).toHaveBeenCalledTimes(2);
+    api.children.mockResolvedValueOnce([{ ...collection, id: readId, name: '新目录' }]);
+    const retry = renderer!.root.find(node => node.type === 'button' && textContent(node) === '重试');
+    await act(async () => retry.props.onClick());
+    expect(api.createFolder).toHaveBeenCalledTimes(2);
+    expect(row('新目录').props['aria-selected']).toBe(readId === 20);
+    expect(confirmButton().props.disabled).toBe(readId !== 20);
   });
 
   it('starts at the source folder, blocks a no-op move, and accepts the root by ID', async () => {

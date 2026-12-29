@@ -18,6 +18,7 @@ function sameSession(left: LibraryAccessRequest | undefined, right: LibraryAcces
 export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null, backendUrl: string, onRelock?: (ids: readonly number[]) => void, getWindows?: () => BrowserWindow[], options?: { getLocale?: (window: BrowserWindow) => AppLocale; appDocumentUrl?: string }) {
   const api = new URL(backendUrl);
   const base = api.href.replace(/\/+$/, '');
+  const apiPath = `${api.pathname.replace(/\/+$/, '')}/v1/`;
   const grants = new Map<number, Grant>();
   const observed = new Map<number, { revision: number; state: LibraryAccessState }>();
   let revision = 0;
@@ -278,21 +279,24 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
       if (!grants.size || !isOwner(event) || screenLocked || sessionInactive || !identity || !inputHeaders) return undefined;
       let url: URL;
       try { url = new URL(rawUrl); } catch { return undefined; }
-      if (url.origin !== api.origin || !url.pathname.startsWith(`${api.pathname.replace(/\/+$/, '')}/v1/`)
+      if (url.origin !== api.origin || !url.pathname.startsWith(apiPath)
         || url.username || url.password) return undefined;
       const headers = new Headers(Object.entries(inputHeaders).filter((pair): pair is [string, string] => typeof pair[1] === 'string'));
       if (headers.get('authorization') !== `Bearer ${identity.token}` || headers.get('username') !== identity.username) return undefined;
       const copyStatus = /\/v1\/copy-tasks\/[a-f0-9-]{36}$/.test(url.pathname) && url.searchParams.has('libraryId');
       const transfer = typeof body === 'string' && /\/v1\/nodes\/(?:\d+\/copy|move\/batch)$/.test(url.pathname);
-      if (copyStatus || transfer) {
-        // 两库操作和进度查询都优先携带源库及目标库的授权。
+      const createNode = url.pathname === `${apiPath}nodes`;
+      if (copyStatus || transfer || createNode) {
         let ids: Set<number>;
         if (copyStatus) {
           ids = new Set([Number(url.searchParams.get('libraryId')), Number(url.searchParams.get('targetLibraryId'))]);
         } else {
+          if (typeof body !== 'string') return undefined;
           let payload;
-          try { payload = JSON.parse(body as string); } catch { return undefined; }
-          ids = new Set([payload?.libraryId, payload?.targetLibraryId ?? payload?.libraryId]);
+          try { payload = JSON.parse(body); } catch { return undefined; }
+          // 在选择器里新建目录只需所在库的授权，跨库复制和移动才需要额外的目标库授权。
+          ids = new Set([payload?.libraryId]);
+          if (transfer && payload?.targetLibraryId != null) ids.add(payload.targetLibraryId);
         }
         const tokens: string[] = [];
         for (const libraryId of ids) {

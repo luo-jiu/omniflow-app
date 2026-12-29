@@ -410,6 +410,7 @@ export async function uploadLocalPathAndCreateNode(
 export async function createNode(payload: {
   name: string;
   parentId: number;
+  strictParent?: boolean;
   libraryId: number;
   type: 'dir' | 'file';
   ext?: string;
@@ -423,6 +424,7 @@ export async function createNode(payload: {
       name: payload.name,
       ext: payload.ext?.trim().replace(/^\./, ''),
       parentId: payload.parentId,
+      strictParent: payload.strictParent,
       libraryId: payload.libraryId,
       type: payload.type === 'dir' ? 0 : 1,
       conflictPolicy: payload.conflictPolicy,

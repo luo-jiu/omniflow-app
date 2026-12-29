@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { destinationFolderCreator } from './destination-folder';
+import { subscribeLibraryNodesMutated } from './node-mutation-events';
 import { updateNodeFileContent } from './file.api';
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), capture: vi.fn(), publish: vi.fn(), clear: vi.fn(), dispatch: vi.fn() }));
@@ -89,4 +91,34 @@ it.each(['old', undefined])('leaves other content writes unchanged with conditio
   expect(url).toBe('https://fixture.invalid/api/v1/nodes/9/content' + (expectedStorageKey ? '/conditional' : ''));
   expect(options).not.toHaveProperty('redirect');
   expect(mocks.publish).toHaveBeenCalledOnce();
+});
+
+it('creates a destination directory strictly under the selected parent and publishes it immediately', async () => {
+  expect(destinationFolderCreator(null, 'fixture')).toBeUndefined();
+  const changed = vi.fn();
+  const unsubscribe = subscribeLibraryNodesMutated(changed);
+  const create = destinationFolderCreator('user', 'fixture')!;
+  const receipt = { id: 81, parentId: 80, libraryId: 8, name: 'Archive', type: 0 };
+  try {
+    mocks.fetch.mockResolvedValueOnce({ status: 200, body: { code: '0', data: receipt } });
+    await expect(create(8, 80, 'Archive')).resolves.toBe(81);
+    const [url, options] = mocks.fetch.mock.calls[0];
+    expect(url).toBe('https://fixture.invalid/api/v1/nodes');
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)).toEqual({
+      libraryId: 8, parentId: 80, name: 'Archive', type: 0, strictParent: true, conflictPolicy: 'error',
+    });
+    expect(mocks.capture).toHaveBeenCalledWith(8);
+    expect(mocks.publish.mock.calls).toEqual([['original', { kind: 'tree' }]]);
+    expect(changed).toHaveBeenCalledWith({
+      accountScope: 'user', backendScope: 'fixture', libraryId: 8, nodeId: 81, parentId: 80, affectedParentIds: [80],
+    });
+    for (const invalid of [{ parentId: 1 }, { libraryId: 9 }, { type: 1 }, { id: 0 }, { id: 80 }]) {
+      mocks.fetch.mockResolvedValueOnce({ status: 200, body: { code: '0', data: { ...receipt, ...invalid } } });
+      await expect(create(8, 80, 'Archive')).rejects.toThrow();
+    }
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    unsubscribe();
+  }
 });
