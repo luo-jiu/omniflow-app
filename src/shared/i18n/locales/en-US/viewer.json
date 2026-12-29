@@ -227,7 +227,10 @@
   "viewer.text.writeRevisionMissing": "The file version is missing. Reload the file before saving.",
   "viewer.video.subtitles": "Subtitles",
   "viewer.video.showSubtitles": "Show subtitles",
-  "viewer.video.loadSubtitles": "Load subtitles",
+  "viewer.video.fromLibrary": "Library",
+  "viewer.video.fromDevice": "Device",
+  "viewer.video.pickLibrarySubtitle": "Choose subtitles from library",
+  "viewer.video.useOnce": "Use once",
   "viewer.video.clearSubtitles": "Clear subtitles",
   "viewer.video.subtitleTrack": "Subtitle file",
   "viewer.video.subtitleSource": "Subtitle source",
@@ -256,7 +259,6 @@
   "viewer.video.sourceAudio": "Source audio",
   "viewer.video.channels": "{count, plural, one {# channel} other {# channels}}",
   "viewer.video.panel": "Subtitles and video details",
-  "viewer.video.exitFullscreenForSubtitles": "Exit full screen and show subtitles and video details",
   "viewer.video.hideSubtitlePanel": "Hide subtitles and video details",
   "viewer.video.showSubtitlePanel": "Show subtitles and video details"
 }

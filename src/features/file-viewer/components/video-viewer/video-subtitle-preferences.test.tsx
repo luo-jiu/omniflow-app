@@ -139,6 +139,37 @@ it('treats a local import as temporary and only forgets the library choice on ex
   expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({ fontSize: 38 });
 });
 
+it('uses a temporary library subtitle without replacing or clearing the preferred track', async () => {
+  setPref({ embeddedTrackIndex: 2, enabled: false });
+  await open({ embedded: 'ready' });
+  await act(async () => { await hook.loadTemporarySubtitle(tr(99)); });
+  expect(hook.subtitleFileName).toBe('99.srt');
+  expect(hook.activeSubtitleCue?.lines).toEqual(['Hello']);
+  expect(hook.loadedSubtitleSourceId).toBeNull();
+  expect(hook.hasLocalSubtitle).toBe(true);
+  act(() => hook.embeddedPanel.setVisible(false));
+  act(() => hook.clearSubtitle());
+  expect(hook.hasLocalSubtitle).toBe(false);
+  expect(api.update).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+  await open({ embedded: 'ready' });
+  expect(hook.loadedSubtitleSourceId).toBe('embedded:2');
+  expect(hook.subtitleEnabled).toBe(false);
+});
+
+it('ignores an unfinished temporary read after changing video, including from a local file', async () => {
+  await open({ local: true });
+  let resolve!: (response: unknown) => void;
+  fetch.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await act(async () => { void hook.loadTemporarySubtitle(tr(99)); });
+  expect(hook.hasLocalSubtitle).toBe(true);
+  await act(async () => { renderer.update(<Probe second />); });
+  await act(async () => resolve({ status: 200, body: embeddedText }));
+  expect(hook.hasLocalSubtitle).toBe(false);
+  expect(hook.subtitleFileName).toBe('');
+  expect(api.update).not.toHaveBeenCalled();
+});
+
 it('releases the local subtitle when a library track takes over', async () => {
   await open();
   const file = { name: 'local.srt', text: async () => '1\n00:00:01,000 --> 00:00:02,000\nLocal' };

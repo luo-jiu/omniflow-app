@@ -227,7 +227,10 @@
   "viewer.text.writeRevisionMissing": "文件缺少读取版本，请重新加载后再保存",
   "viewer.video.subtitles": "字幕",
   "viewer.video.showSubtitles": "显示字幕",
-  "viewer.video.loadSubtitles": "加载字幕",
+  "viewer.video.fromLibrary": "资料库",
+  "viewer.video.fromDevice": "本机",
+  "viewer.video.pickLibrarySubtitle": "从资料库选择字幕",
+  "viewer.video.useOnce": "仅本次使用",
   "viewer.video.clearSubtitles": "清除字幕",
   "viewer.video.subtitleTrack": "字幕文件",
   "viewer.video.subtitleSource": "字幕来源",
@@ -256,7 +259,6 @@
   "viewer.video.sourceAudio": "源音频",
   "viewer.video.channels": "{count, number} 声道",
   "viewer.video.panel": "字幕与视频信息",
-  "viewer.video.exitFullscreenForSubtitles": "退出全屏并显示字幕与视频信息",
   "viewer.video.hideSubtitlePanel": "收起字幕与视频信息",
   "viewer.video.showSubtitlePanel": "显示字幕与视频信息"
 }

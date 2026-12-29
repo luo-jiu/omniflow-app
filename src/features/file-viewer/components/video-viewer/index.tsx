@@ -211,8 +211,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const activeRef = useRef(active);
   const persistVideoProgressRef = useRef<(forceRemoteSync?: boolean) => void>(() => {});
   const pendingSeekTimeRef = useRef<number | null>(null);
-  const consoleOpenRef = useRef(false);
-  const consoleOpenBeforeWideModeRef = useRef<boolean | null>(null);
   const wideModeAppliedRef = useRef(false);
   const playbackRateRef = useRef(1);
   const subtitleEnabledRef = useRef(true);
@@ -234,7 +232,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const [volume, setVolume] = useState(0.75);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [isConsoleOpen, setIsConsoleOpen] = useState(false);
+  const [isSubtitlePanelOpen, setIsSubtitlePanelOpen] = useState(false);
+  const closeSubtitlePanel = useCallback(() => setIsSubtitlePanelOpen(false), []);
   const [isWideMode, setIsWideMode] = useState(false);
   const [isVolumePanelOpen, setIsVolumePanelOpen] = useState(false);
   const [isRatePanelOpen, setIsRatePanelOpen] = useState(false);
@@ -251,7 +250,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     enabled: active && !isVideoHostedOutsideInline,
     consumeTransition: consumeVideoTransition,
   });
-  controlsLockedRef.current = isVolumePanelOpen || isRatePanelOpen || isPlaylistPanelOpen || Boolean(fallback);
+  controlsLockedRef.current = isVolumePanelOpen || isRatePanelOpen || isPlaylistPanelOpen || isSubtitlePanelOpen || Boolean(fallback);
 
   const clearControlsHideTimer = useCallback(() => {
     if (!controlsHideTimerRef.current) return;
@@ -306,6 +305,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     clearControlsHideTimer,
     fallback,
     isPlaylistPanelOpen,
+    isSubtitlePanelOpen,
     isRatePanelOpen,
     isVolumePanelOpen,
     scheduleControlsHide,
@@ -338,6 +338,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     hasLocalSubtitle,
     librarySubtitleSources,
     loadLibrarySubtitle,
+    loadTemporarySubtitle,
     loadedSubtitleSourceId,
     openSubtitlePicker,
     setSubtitleBottomOffset,
@@ -399,7 +400,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       subtitleSourceId: subtitleSourceIdRef.current,
       subtitleFontSize: subtitleFontSizeRef.current,
       subtitleBottomOffset: subtitleBottomOffsetRef.current,
-      consoleOpen: consoleOpenRef.current,
     };
   }, [readPlaybackClock]);
 
@@ -438,7 +438,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     }
     setPlaybackRate(snapshot.playbackRate);
     restoreWarmSubtitles(snapshot);
-    setIsConsoleOpen(snapshot.consoleOpen);
   }, [applyPendingRestoreTime, nodeId, restoreWarmSubtitles, resumingPlayer]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<VideoViewerSessionSnapshot>>(() => ({
@@ -540,13 +539,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [hasLocalSubtitle, isPlaying, notifyRetentionChanged]);
 
   useEffect(() => {
-    consoleOpenRef.current = isConsoleOpen;
-  }, [isConsoleOpen]);
-
-  useEffect(() => {
     scheduleVideoSessionCapture();
   }, [
-    isConsoleOpen,
     loadedSubtitleSourceId,
     playbackRate,
     scheduleVideoSessionCapture,
@@ -1295,28 +1289,17 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
   }, [canLoadPlaylistMore, fileName, libraryId, loadMorePlaylistItems, mediaNodeId, nodeId, openPlaylistItem, playlist?.title, playlistItems, returnTarget?.fileName, tabId, coverNodeId, videoElementKey]);
 
-  const toggleConsole = useCallback(async () => {
-    if (inputWindow?.document.fullscreenElement) {
-      try {
-        await inputWindow.document.exitFullscreen();
-      } catch (error) {
-        runtimeLogger.warn('打开视频工具台前退出全屏失败:', error);
-        return;
-      }
-      if (isWideMode) {
-        consoleOpenBeforeWideModeRef.current = true;
-        setIsWideMode(false);
-      } else {
-        setIsConsoleOpen(true);
-      }
-      return;
-    }
-    if (isWideMode) {
-      setIsWideMode(false);
-      return;
-    }
-    setIsConsoleOpen(prev => !prev);
-  }, [inputWindow, isWideMode]);
+  useEffect(() => {
+    closeSubtitlePanel();
+  }, [active, closeSubtitlePanel, isVideoHostedOutsideInline, libraryId, mediaNodeId, url]);
+
+  const toggleSubtitlePanel = () => {
+    cancelPictureClick();
+    setIsVolumePanelOpen(false);
+    setIsRatePanelOpen(false);
+    setIsPlaylistPanelOpen(false);
+    setIsSubtitlePanelOpen(open => !open);
+  };
 
   const toggleFullscreen = useCallback(async () => {
     cancelPictureClick();
@@ -1356,10 +1339,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
   useEffect(() => {
     if (isWideMode) {
-      if (consoleOpenBeforeWideModeRef.current === null) {
-        consoleOpenBeforeWideModeRef.current = consoleOpenRef.current;
-      }
-      setIsConsoleOpen(false);
       wideModeAppliedRef.current = true;
       setVideoWideMode?.(true);
       return;
@@ -1370,11 +1349,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     }
     wideModeAppliedRef.current = false;
     setVideoWideMode?.(false);
-    const restoreConsoleOpen = consoleOpenBeforeWideModeRef.current;
-    consoleOpenBeforeWideModeRef.current = null;
-    if (restoreConsoleOpen !== null) {
-      setIsConsoleOpen(restoreConsoleOpen);
-    }
   }, [isWideMode, setVideoWideMode]);
 
   useEffect(() => {
@@ -1389,7 +1363,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [setVideoWideMode]);
 
   useEffect(() => {
-    if (!active || !inputFocused || !inputWindow || fallback) return;
+    if (!active || !inputFocused || !inputWindow || fallback || isSubtitlePanelOpen) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1459,11 +1433,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
     inputWindow.addEventListener('keydown', handleKeyDown, true);
     return () => inputWindow.removeEventListener('keydown', handleKeyDown, true);
-  }, [active, inputWindow, inputFocused, fallback, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
+  }, [active, inputWindow, inputFocused, fallback, isSubtitlePanelOpen, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
 
   const visibleCurrentTime = seekingTime ?? currentTime;
   const controlsVisible = active && (areControlsVisible || Boolean(meteor));
-  const panelLabel = t(isFullscreen ? 'viewer.video.exitFullscreenForSubtitles' : isConsoleOpen ? 'viewer.video.hideSubtitlePanel' : 'viewer.video.showSubtitlePanel');
+  const panelLabel = t(isSubtitlePanelOpen ? 'viewer.video.hideSubtitlePanel' : 'viewer.video.showSubtitlePanel');
   const displayedVolume = Math.round((isMuted ? 0 : volume) * 100);
   const detachedPosterUrl = floatingVideoState.key === videoElementKey ? floatingVideoState.thumbnailUrl : undefined;
   const detachedPosterStyle = useMemo<React.CSSProperties | undefined>(() => (
@@ -1475,7 +1449,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   return (
     <VideoViewerWrapper ref={viewerRootRef}>
       <div className="viewer-layout">
-        <div className={`viewer-main ${isConsoleOpen ? 'console-open' : ''}`}>
+        <div className="viewer-main">
           <input
             ref={subtitleInputRef}
             className="subtitle-file-input"
@@ -1737,15 +1711,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 </div>
 
                 <Button
-                  className="video-icon-button"
-                  icon={<OutlineIcon name="panel-right" inheritColor />}
+                  className="video-icon-button subtitle-toggle"
+                  icon={<OutlineIcon name="captions" variant="rounded" inheritColor />}
                   theme="borderless"
-                  onClick={() => {
-                    void toggleConsole();
-                  }}
+                  onClick={toggleSubtitlePanel}
                   title={panelLabel}
                   aria-label={panelLabel}
-                  aria-expanded={isConsoleOpen}
+                  aria-haspopup="dialog"
+                  aria-expanded={isSubtitlePanelOpen}
                 />
 
                 <Button
@@ -1781,40 +1754,37 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   </div>
                 </div>
               </div>
+              {isSubtitlePanelOpen && <div className="subtitle-dismiss" aria-hidden="true" />}
+              <VideoSubtitlePanel
+                open={isSubtitlePanelOpen && active && !isVideoHostedOutsideInline}
+                onClose={closeSubtitlePanel}
+                libraryId={libraryId}
+                initialNodeId={mediaNodeId ?? nodeId}
+                loadTemporarySubtitle={loadTemporarySubtitle}
+                activeSubtitleCue={activeSubtitleCue}
+                embeddedPanel={embeddedPanel}
+                clearSubtitle={clearSubtitle}
+                commitSubtitleAppearance={commitSubtitleAppearance}
+                librarySubtitleSources={librarySubtitleSources}
+                loadLibrarySubtitle={loadLibrarySubtitle}
+                loadedSubtitleSourceId={loadedSubtitleSourceId}
+                openSubtitlePicker={openSubtitlePicker}
+                setSubtitleBottomOffset={setSubtitleBottomOffset}
+                setSubtitleEnabled={embeddedPanel.setVisible}
+                setSubtitleFontSize={setSubtitleFontSize}
+                subtitleBottomOffset={subtitleBottomOffset}
+                subtitleCues={subtitleCues}
+                subtitleEnabled={subtitleEnabled}
+                subtitleError={subtitleError}
+                subtitleFileName={subtitleFileName}
+                subtitleFontSize={subtitleFontSize}
+              >
+                <VideoInformation width={width} height={height} duration={duration > 0 ? formatTime(duration) : null}
+                  videoCodec={videoCodec} frameRate={frameRate} audioCodec={audioCodec} audioChannels={audioChannels} />
+              </VideoSubtitlePanel>
             </div>
           </div>
         </div>
-
-        <aside className={`console-panel ${isConsoleOpen ? 'open' : 'closed'}`} aria-label={t('viewer.video.panel')} {...(isConsoleOpen ? {} : { inert: '' })}>
-          <Button className="close-console" theme="borderless" type="tertiary"
-            icon={<OutlineIcon name="panel-right" inheritColor />} aria-label={t('viewer.video.hideSubtitlePanel')}
-            onClick={() => setIsConsoleOpen(false)} />
-          <div className="console-body">
-            <VideoSubtitlePanel
-              activeSubtitleCue={activeSubtitleCue}
-              embeddedPanel={embeddedPanel}
-              clearSubtitle={clearSubtitle}
-              commitSubtitleAppearance={commitSubtitleAppearance}
-              librarySubtitleSources={librarySubtitleSources}
-              loadLibrarySubtitle={(source) => {
-                void loadLibrarySubtitle(source);
-              }}
-              loadedSubtitleSourceId={loadedSubtitleSourceId}
-              openSubtitlePicker={openSubtitlePicker}
-              setSubtitleBottomOffset={setSubtitleBottomOffset}
-              setSubtitleEnabled={embeddedPanel.setVisible}
-              setSubtitleFontSize={setSubtitleFontSize}
-              subtitleBottomOffset={subtitleBottomOffset}
-              subtitleCues={subtitleCues}
-              subtitleEnabled={subtitleEnabled}
-              subtitleError={subtitleError}
-              subtitleFileName={subtitleFileName}
-              subtitleFontSize={subtitleFontSize}
-            />
-            <VideoInformation width={width} height={height} duration={duration > 0 ? formatTime(duration) : null}
-              videoCodec={videoCodec} frameRate={frameRate} audioCodec={audioCodec} audioChannels={audioChannels} />
-          </div>
-        </aside>
       </div>
       <ViewerContextMenu
         fallback={fallback}

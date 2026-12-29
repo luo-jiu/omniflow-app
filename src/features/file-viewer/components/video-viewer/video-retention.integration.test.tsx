@@ -45,7 +45,7 @@ function delayColdSnapshot() {
       identity, contentRevision: null, savedAt: Date.now(), schemaVersion: VIDEO_VIEWER_SESSION_SCHEMA_VERSION,
       payload: {
         currentTime: 30, duration: 120, updatedAt: '', playbackRate: 1, subtitleEnabled: true,
-        subtitleSourceId: null, subtitleFontSize: 44, subtitleBottomOffset: 72, consoleOpen: false,
+        subtitleSourceId: null, subtitleFontSize: 44, subtitleBottomOffset: 72,
       },
     });
   }));

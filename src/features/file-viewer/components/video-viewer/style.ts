@@ -12,7 +12,6 @@ export const VideoViewerWrapper = styled.div`
   --video-font-control: 12px;
   --video-font-title: 14px;
 
-  container: video-viewer / inline-size;
   width: 100%;
   height: 100%;
   background: var(--workspace-canvas, var(--semi-color-bg-0));
@@ -21,7 +20,6 @@ export const VideoViewerWrapper = styled.div`
 
   .viewer-layout {
     --edge: 0px;
-    --console-width: clamp(240px, 26cqw, 268px);
     width: 100%;
     height: 100%;
     box-sizing: border-box;
@@ -40,18 +38,12 @@ export const VideoViewerWrapper = styled.div`
 
   .viewer-main {
     flex: 1;
-    /* Keep the floating dock under the drawer when a narrow split cannot reserve space. */
     isolation: isolate;
     min-height: 0;
     display: flex;
     overflow: hidden;
     flex-direction: column;
     min-width: 0;
-    transition: padding-right 0.24s ease;
-  }
-
-  .viewer-main.console-open {
-    padding-right: calc(var(--console-width) + var(--edge));
   }
 
   .subtitle-file-input {
@@ -70,6 +62,7 @@ export const VideoViewerWrapper = styled.div`
 
   .video-shell {
     --video-canvas: var(--workspace-canvas, #000);
+    --dock-width: min(900px, 100% - 32px);
     container: video-stage / size;
     display: grid;
     grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -98,7 +91,7 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .subtitle-overlay {
-    /* Mirror object-fit: contain, including during the drawer transition. */
+    /* Mirror object-fit: contain for letterboxed videos. */
     --picture-height: min(100cqh, 100cqw / var(--picture-ratio, 1));
     --caption-bottom: calc((100cqh + var(--picture-height)) / 2 - min(var(--subtitle-offset), var(--picture-height) * 0.3));
     grid-area: 1 / 1 / -1 / -1;
@@ -234,46 +227,41 @@ export const VideoViewerWrapper = styled.div`
     white-space: nowrap;
   }
 
-  .console-panel {
+  .subtitle-dismiss {
     position: absolute;
-    inset: 6px var(--edge) var(--edge) auto;
-    width: min(var(--console-width), 100% - 2 * var(--edge));
+    inset: 0;
+    z-index: 4;
+  }
+
+  /* Use the free grid row above the dock, including when its controls wrap. */
+  .subtitle-popover {
+    position: absolute;
+    grid-area: 1 / 1 / 2 / 2;
+    bottom: 10px;
+    right: calc((100% - var(--dock-width)) / 2);
+    width: min(324px, var(--dock-width));
+    max-height: calc(100% - 20px);
+    overflow: auto;
+    overscroll-behavior: contain;
     box-sizing: border-box;
-    border-radius: var(--player-corner, 0px);
+    z-index: 7;
+    padding: 12px 14px;
+    border-radius: var(--app-radius-surface-large);
     border: 1px solid var(--shell-rim, var(--app-border));
-    background: var(--shell-panel, var(--app-panel));
+    background: color-mix(in srgb, var(--app-bg-popover) 80%, transparent);
     backdrop-filter: blur(24px) saturate(1.15);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 20%);
+    --form-fill: var(--app-fill-subtle);
     ${textToneStyles('primary')}
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    transition: transform 0.24s ease, opacity 0.24s ease;
-    z-index: 3;
-    overflow: hidden;
-    --form-fill: var(--shell-glint, var(--app-fill-subtle));
+    ${focusVisibleStyles}
   }
 
-  .console-panel.closed {
-    transform: translateX(calc(100% + var(--edge)));
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .console-body, .playlist-panel-list {
+  .subtitle-popover, .playlist-panel-list {
     ${workspaceScrollbarStyles}
   }
 
-  .console-body {
-    flex: 1;
-    min-height: 0;
-    min-width: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-    padding: 14px;
-  }
-
-  .console-panel .close-console {
-    display: none;
+  @container video-stage (max-height: 320px) {
+    .subtitle-popover { grid-row: 1 / -1; }
   }
 
   .subtitle-settings {
@@ -282,14 +270,27 @@ export const VideoViewerWrapper = styled.div`
     gap: 10px;
   }
 
+  @container video-stage (max-height: 400px) {
+    .subtitle-popover { padding-block: 8px; }
+    .subtitle-settings { gap: 5px; }
+  }
+
   .subtitle-heading {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
   }
 
-  .console-body h2 {
-    margin: 0;
+  .subtitle-heading .subtitle-close {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: var(--app-radius-medium);
+    ${focusVisibleStyles}
+  }
+
+  .subtitle-heading h2 {
+    margin: 0 auto 0 0;
     font-size: var(--video-font-title);
     line-height: 1.5;
   }
@@ -348,8 +349,7 @@ export const VideoViewerWrapper = styled.div`
     display: flex;
     flex-direction: column;
     gap: 4px;
-    min-height: 88px;
-    padding: 10px 12px 12px;
+    padding: 8px 10px;
     border-radius: var(--app-radius-medium);
     background: rgb(15 17 22 / 85%);
     color: #fff;
@@ -373,8 +373,14 @@ export const VideoViewerWrapper = styled.div`
 
   .video-information {
     border-top: 1px solid var(--app-border);
-    margin-top: 16px;
-    padding-top: 14px;
+    margin-top: 12px;
+    padding-top: 10px;
+    font-size: var(--video-font-control);
+  }
+
+  .video-information summary {
+    cursor: pointer;
+    ${focusVisibleStyles}
   }
 
   .video-information dl {
@@ -406,7 +412,7 @@ export const VideoViewerWrapper = styled.div`
     grid-area: 2 / 1;
     justify-self: center;
     margin-bottom: 20px;
-    width: min(900px, calc(100% - 32px));
+    width: var(--dock-width);
     box-sizing: border-box;
     z-index: 6;
     padding: 12px 16px 10px;
@@ -628,6 +634,11 @@ export const VideoViewerWrapper = styled.div`
   .controls-row .semi-button:focus-visible {
     outline: 2px solid var(--semi-color-primary);
     outline-offset: 2px;
+  }
+
+  .controls-row .subtitle-toggle[aria-expanded='true'] {
+    color: #fff;
+    background: rgb(255 255 255 / 16%);
   }
 
   .controls-row .video-icon-button {
@@ -878,28 +889,8 @@ export const VideoViewerWrapper = styled.div`
     border-color: rgba(255, 255, 255, 0.22);
   }
 
-  @container video-viewer (max-width: 560px) {
-    .viewer-main.console-open {
-      padding-right: 0;
-    }
-
-    .console-panel {
-      background: var(--app-panel);
-    }
-
-    .console-panel .close-console {
-      display: inline-flex;
-      align-self: flex-end;
-      margin: 4px 6px 0;
-    }
-
-    .console-body {
-      padding-top: 0;
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
-    .viewer-main, .console-panel, .controls-panel { transition: none; }
+    .controls-panel { transition: none; }
   }
 
   @container video-stage (max-width: 700px) {

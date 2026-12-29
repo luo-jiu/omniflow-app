@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import { fetchNodeDetailById } from '@/features/file-explorer/services/file.api';
+import { readLibrarySubtitle } from '@/features/file-viewer/timed-text/library-subtitle';
 import { findActiveTimedTextCue } from '@/features/file-viewer/timed-text/subtitle';
 import { buildVideoSubtitleSources } from '@/features/file-viewer/utils/video-subtitle-sources';
 import {
@@ -49,7 +50,8 @@ export function useVideoSubtitles({
   });
   const { setSubtitleFontSize, setSubtitleBottomOffset, setSubtitleEnabled, loadLibrarySubtitle, librarySubtitleSources, loadTrack } = text;
   const session = useMemo(() => ({
-    owner, url, sourceTouched: false, visibilityTouched: false, warm: null as VideoViewerSessionSnapshot | null,
+    owner, url, visibilityTouched: false, warm: null as VideoViewerSessionSnapshot | null,
+    selection: 'auto' as 'auto' | 'manual' | 'temporary-library',
     touched: new Set<AppearanceKey>(), pending: {} as VideoSubtitlePreferencePatch,
     autoId: '', lastEmbedded: '', lastLibrary: '',
   }), [owner, url]);
@@ -87,7 +89,7 @@ export function useVideoSubtitles({
             session.touched.add('bottomOffset');
             setSubtitleBottomOffset(pref.bottomOffset);
           }
-          if (session.sourceTouched) return;
+          if (session.selection !== 'auto') return;
           if (!session.warm && !session.visibilityTouched && typeof pref.enabled === 'boolean') setSubtitleEnabled(pref.enabled);
           const id = pref.sourceNodeId;
           const index = pref.embeddedTrackIndex;
@@ -97,7 +99,7 @@ export function useVideoSubtitles({
             // A retained tab may have an outdated list. Revalidate the remembered sibling.
             try {
               const node = await fetchNodeDetailById(id);
-              if (!current || session.sourceTouched) return;
+              if (!current || session.selection !== 'auto') return;
               source = node.id === id && node.libraryId === owner.libraryId && node.parentId === media.parentId
                 ? buildVideoSubtitleSources([node], owner.libraryId)[0] : undefined;
               if (!source) missing = id;
@@ -113,7 +115,7 @@ export function useVideoSubtitles({
           runtimeLogger.warn('读取视频字幕偏好失败', error);
         }
       }
-      if (!current || session.sourceTouched) return;
+      if (!current || session.selection !== 'auto') return;
       if (missing !== undefined) save(owner, { sourceNodeId: null }, missing);
       setRestored({ session, source, missing, preferredId: preferredId ?? session.warm?.subtitleSourceId ?? undefined });
     };
@@ -137,7 +139,7 @@ export function useVideoSubtitles({
   // Probe and node settings may arrive in either order. A saved internal track
   // waits for the probe. Other videos keep the existing external-file priority.
   useEffect(() => {
-    if (!restored || restored.session !== session || session.sourceTouched) return;
+    if (!restored || restored.session !== session || session.selection !== 'auto') return;
     const { preferredId, source } = restored;
     const embedded = preferredId?.startsWith('embedded:');
     if (embedded && embeddedLoading) return;
@@ -152,7 +154,7 @@ export function useVideoSubtitles({
     } else if (fallback && session.autoId !== fallback.id) {
       session.autoId = session.lastLibrary = fallback.id;
       void loadLibrarySubtitle(fallback, { preserveEnabled: true }).then(result => {
-        if (result !== 'missing' || session.sourceTouched || source?.id !== fallback.id) return;
+        if (result !== 'missing' || session.selection !== 'auto' || source?.id !== fallback.id) return;
         save(owner, { sourceNodeId: null }, fallback.nodeId);
         setRestored(current => current === restored ? { session, missing: fallback.nodeId } : current);
       });
@@ -161,7 +163,7 @@ export function useVideoSubtitles({
 
   const restoreWarmSubtitles = useCallback((snapshot: VideoViewerSessionSnapshot) => {
     session.warm = snapshot;
-    if (!session.sourceTouched) {
+    if (session.selection === 'auto') {
       if (!session.visibilityTouched) setSubtitleEnabled(snapshot.subtitleEnabled);
       const preferredId = snapshot.subtitleSourceId;
       if (preferredId) setRestored(current => current?.session === session && !current.preferredId
@@ -180,10 +182,16 @@ export function useVideoSubtitles({
   const setVisible = (enabled: boolean) => {
     session.visibilityTouched = true;
     setSubtitleEnabled(enabled);
-    save(owner, { enabled });
+    if (session.selection !== 'temporary-library') save(owner, { enabled });
+  };
+  const loadTemporarySubtitle = (source: FileViewerSubtitleSource) => {
+    session.selection = 'temporary-library';
+    // A manual pick can come from any folder. Treat it like a local import so
+    // neither the node preferences nor the warm snapshot retain a sibling ID.
+    return loadTrack(null, source.fileName, () => readLibrarySubtitle(source), 'viewer.video.librarySubtitleFailed');
   };
   const selectSubtitle = async (source: FileViewerSubtitleSource) => {
-    session.sourceTouched = true;
+    session.selection = 'manual';
     session.lastLibrary = source.id;
     const result = await loadLibrarySubtitle(source);
     if (result === 'loaded') save(owner, { sourceNodeId: source.nodeId, embeddedTrackIndex: null, ...(!text.subtitleEnabled && { enabled: true }) });
@@ -192,7 +200,7 @@ export function useVideoSubtitles({
     const track = embeddedTracks.find(item => item.supported && trackId(item.index) === (id ?? session.lastEmbedded))
       ?? (!id && preferredSubtitleTrack(embeddedTracks, locale));
     if (!track) return;
-    session.sourceTouched = true;
+    session.selection = 'manual';
     session.lastEmbedded = trackId(track.index);
     const result = await loadEmbedded(track, false);
     if (result === 'loaded') save(owner, { sourceNodeId: null, embeddedTrackIndex: track.index, ...(!text.subtitleEnabled && { enabled: true }) });
@@ -203,13 +211,13 @@ export function useVideoSubtitles({
     else text.openSubtitlePicker();
   };
   const clearSubtitle = () => {
-    session.sourceTouched = true;
     text.clearSubtitle();
-    save(owner, { sourceNodeId: null, embeddedTrackIndex: null });
+    if (session.selection !== 'temporary-library') save(owner, { sourceNodeId: null, embeddedTrackIndex: null });
+    session.selection = 'manual';
   };
   const handleSubtitleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     if (!event.target.files?.length) return;
-    session.sourceTouched = true;
+    session.selection = 'manual';
     await text.handleSubtitleFileChange(event);
   };
   const options = useMemo(() => embeddedTracks.map(track => ({
@@ -224,8 +232,9 @@ export function useVideoSubtitles({
       options, loading: embeddedLoading, error: embeddedError, pending: text.pendingSourceId,
       selectEmbedded, selectExternal, setVisible,
     },
-    // Local imports cannot be restored from a snapshot. Embedded tracks can be reopened by index.
+    // Temporary imports cannot be restored from a snapshot. Embedded tracks can be reopened by index.
     hasLocalSubtitle: text.pendingSourceId === 'local' || (text.subtitleCues.length > 0 && text.loadedSubtitleSourceId === null),
+    loadTemporarySubtitle,
     librarySubtitleSources: external,
     loadLibrarySubtitle: selectSubtitle,
     setSubtitleFontSize: (value: number) => setAppearance('fontSize', value),

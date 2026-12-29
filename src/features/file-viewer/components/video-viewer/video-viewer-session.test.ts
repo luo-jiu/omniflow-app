@@ -10,7 +10,6 @@ const validSnapshot = {
   subtitleSourceId: 'library:12',
   subtitleFontSize: 48,
   subtitleBottomOffset: 80,
-  consoleOpen: true,
 };
 
 describe('Video viewer session snapshot', () => {
@@ -32,6 +31,7 @@ describe('Video viewer session snapshot', () => {
       ...validSnapshot,
       url: 'signed-video-url',
       subtitleCues: [{ text: 'temporary' }],
+      consoleOpen: true, // Older snapshots carried the removed sidebar state.
       isRatePanelOpen: true,
     })).toEqual(validSnapshot);
   });

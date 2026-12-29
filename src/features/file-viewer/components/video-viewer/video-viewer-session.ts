@@ -25,7 +25,6 @@ export interface VideoViewerSessionSnapshot extends VideoPlaybackProgress {
   subtitleSourceId: string | null;
   subtitleFontSize: number;
   subtitleBottomOffset: number;
-  consoleOpen: boolean;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -55,7 +54,6 @@ export function parseVideoViewerSessionSnapshot(value: unknown): VideoViewerSess
     || !(subtitleSourceId === null || typeof subtitleSourceId === 'string')
     || subtitleFontSize == null
     || subtitleBottomOffset == null
-    || typeof candidate.consoleOpen !== 'boolean'
     || typeof candidate.updatedAt !== 'string'
   ) {
     return null;
@@ -77,6 +75,5 @@ export function parseVideoViewerSessionSnapshot(value: unknown): VideoViewerSess
       MIN_SUBTITLE_BOTTOM_OFFSET,
       MAX_SUBTITLE_BOTTOM_OFFSET,
     ),
-    consoleOpen: candidate.consoleOpen,
   };
 }
