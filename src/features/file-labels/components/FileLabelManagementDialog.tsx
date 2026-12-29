@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import styled from 'styled-components';
+import { ColorButton, FileLabelColorEditor } from './FileLabelColorEditor';
 import { CompactModal } from '@/components/ui/compact-modal';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { ThemeInput } from '@/components/ui/theme-foundation';
@@ -12,7 +13,7 @@ export const FILE_LABEL_NAME_LIMIT = 64;
 type FileLabelManagementError = { key: MessageKey; requestId?: string };
 
 export type FileLabelManagementView =
-  | { mode: 'rename'; name: string; draft?: string; error?: FileLabelManagementError }
+  | { mode: 'rename'; name: string; color: string; draft?: string; draftColor?: string; error?: FileLabelManagementError }
   | { mode: 'delete'; name: string; error?: FileLabelManagementError }
   | {
     mode: 'properties';
@@ -26,7 +27,7 @@ export type FileLabelManagementView =
 
 export type FileLabelManagementResult =
   | { type: 'cancel' }
-  | { type: 'rename'; name: string }
+  | { type: 'rename'; name: string; color?: string }
   | { type: 'delete' };
 
 const RenameForm = styled.form`
@@ -34,9 +35,8 @@ const RenameForm = styled.form`
   gap: 6px;
   font-size: 13px;
 
-  input {
-    width: 100%;
-  }
+  .edit-row { display: flex; align-items: center; gap: 8px; }
+  .edit-row input { width: 100%; min-width: 0; }
 `;
 
 const Properties = styled.dl`
@@ -85,6 +85,10 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
 }) {
   const { locale, t } = useI18n();
   const [draft, setDraft] = useState(() => props.mode === 'rename' ? props.draft ?? props.name : '');
+  const [color, setColor] = useState(() => props.mode === 'rename' ? props.draftColor ?? props.color : '');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const colorButton = useRef<HTMLButtonElement>(null);
+  const colorId = useId();
   const [error, setError] = useState(() => props.mode === 'properties' ? undefined : props.error);
   const message = error ? t(error.key) : undefined;
   const errorText = message && error?.requestId
@@ -133,27 +137,44 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
   }
 
   const name = draft.trim();
-  const canRename = name.length > 0 && name !== props.name && Array.from(name).length <= FILE_LABEL_NAME_LIMIT;
-  const submit = () => { if (canRename) finish({ type: 'rename', name }); };
+  const canRename = name.length > 0 && (name !== props.name || color !== props.color) && Array.from(name).length <= FILE_LABEL_NAME_LIMIT;
+  const submit = () => { if (canRename) finish({ type: 'rename', name, color }); };
 
   return <CompactModal visible centered title={t('tags.management.rename')} onCancel={cancel} onOk={submit}
     okText={t('tags.editor.save')} cancelText={t('common.cancel')}
     okButtonProps={{ disabled: !canRename, 'aria-label': t('tags.editor.save') }}
     cancelButtonProps={{ autoFocus: false, 'aria-label': t('common.cancel') }}>
-    <RenameForm onSubmit={event => { event.preventDefault(); submit(); }}>
+    <RenameForm onSubmit={event => { event.preventDefault(); submit(); }} onKeyDown={event => {
+      if (event.key !== 'Escape' || !pickerOpen || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPickerOpen(false);
+      colorButton.current?.focus({ preventScroll: true });
+    }}>
       <label htmlFor={nameId}>{t('tags.editor.name')}</label>
-      <ThemeInput id={nameId} value={draft} autoFocus aria-invalid={Boolean(error)}
-        aria-describedby={error ? errorId : undefined}
-        onFocus={event => {
-          if (!nameSelected.current) {
-            nameSelected.current = true;
-            event.currentTarget.select();
-          }
-        }}
-        onChange={event => {
-          setDraft(Array.from(event.target.value).slice(0, FILE_LABEL_NAME_LIMIT).join(''));
-          setError(undefined);
-        }} />
+      <div className="edit-row">
+        <ThemeInput id={nameId} value={draft} autoFocus aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          onFocus={event => {
+            if (!nameSelected.current) {
+              nameSelected.current = true;
+              event.currentTarget.select();
+            }
+          }}
+          onChange={event => {
+            setDraft(Array.from(event.target.value).slice(0, FILE_LABEL_NAME_LIMIT).join(''));
+            setError(undefined);
+          }} />
+        <ColorButton type="button" ref={colorButton} aria-label={t('tags.management.color')} title={t('tags.management.color')}
+          aria-expanded={pickerOpen} aria-controls={pickerOpen ? colorId : undefined}
+          onClick={() => setPickerOpen(open => !open)}>
+          <FileLabelSwatch color={color} />
+        </ColorButton>
+      </div>
+      {pickerOpen && <FileLabelColorEditor id={colorId} color={color} onChange={hex => {
+        setColor(hex);
+        setError(undefined);
+      }} />}
       {errorText && <ErrorText id={errorId} role="alert">{errorText}</ErrorText>}
     </RenameForm>
   </CompactModal>;

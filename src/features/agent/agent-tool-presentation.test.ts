@@ -9,6 +9,12 @@ import {
 } from './agent-tool-presentation';
 
 describe('library tool localization', () => {
+  it('localizes file tag tools while retaining tool identifiers', () => {
+    const activity = completedActivity('tag.list', {});
+    expect(buildAgentToolSummary(activity, 3, getTranslator('en-US')).label).toContain('Find file tags');
+    expect(buildAgentToolSummary(activity, 3, getTranslator('zh-CN')).label).toContain('查询文件标签');
+    expect(getAgentToolNameTitle('tag.update', getTranslator('en-US'))).toBe('Update file tags');
+  });
   it('reports totals, committed and unknown items without claiming the entire batch succeeded', () => {
     const activity = completedActivity('library.batch', {
       results: ['committed', 'commit_unknown', 'cancelled'].map((status, index) => ({ index, status })),

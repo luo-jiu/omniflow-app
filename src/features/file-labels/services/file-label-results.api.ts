@@ -77,11 +77,14 @@ function readResult(input: unknown, libraryId: number): FileLabelResult {
 
 type LabelNodeQuery =
   | { mode: 'children'; parentId: number; nodeType?: 'file' }
-  | { mode: 'search'; tagIds: [number] }
+  | { mode: 'search'; keyword: string }
+  | { mode: 'search'; usage: 'file_label'; tagIds: [number] }
   | { mode: 'node'; nodeId: number };
 
 async function queryPage(libraryId: number, query: LabelNodeQuery, cursor?: string, keyword?: string): Promise<FileLabelResultPage> {
-  const targetId = query.mode === 'search' ? query.tagIds[0]
+  const byName = 'keyword' in query;
+  if (byName && !query.keyword.trim()) throw new Error('搜索名称为空');
+  const targetId = byName ? libraryId : query.mode === 'search' ? query.tagIds[0]
     : query.mode === 'children' ? query.parentId : query.nodeId;
   const limit = query.mode === 'node' ? 1 : PAGE_SIZE;
   if (!Number.isSafeInteger(libraryId) || libraryId <= 0
@@ -92,7 +95,7 @@ async function queryPage(libraryId: number, query: LabelNodeQuery, cursor?: stri
     method: 'POST',
     body: JSON.stringify({
       libraryId, ...query, includeCovers: query.mode !== 'children' || query.nodeType !== 'file',
-      keyword: keyword?.trim() || undefined, cursor, limit,
+      keyword: byName ? query.keyword.trim() : keyword?.trim() || undefined, cursor, limit,
     }),
   }))?.data;
   if (!data || !Array.isArray(data.entries) || data.entries.length > limit
@@ -111,8 +114,12 @@ async function queryPage(libraryId: number, query: LabelNodeQuery, cursor?: stri
   };
 }
 
+export function queryLibraryNames(libraryId: number, keyword: string, cursor?: string) {
+  return queryPage(libraryId, { mode: 'search', keyword }, cursor);
+}
+
 export function queryFileLabelResults(libraryId: number, labelId: number, cursor?: string, keyword?: string) {
-  return queryPage(libraryId, { mode: 'search', tagIds: [labelId] }, cursor, keyword);
+  return queryPage(libraryId, { mode: 'search', usage: 'file_label', tagIds: [labelId] }, cursor, keyword);
 }
 
 export function queryFileLabelChildren(libraryId: number, parentId: number, cursor?: string, keyword?: string) {

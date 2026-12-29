@@ -1,3 +1,4 @@
+import { validFileLabelSearch } from '../../../src/shared/agent/agent-file-labels';
 import type { AgentToolExecutionContext } from './agent-tool-registry';
 import type { AgentLibraryQuery } from '@/shared/agent/agent-library-query';
 import { createAgentFileGlob } from './agent-file-glob';
@@ -13,6 +14,7 @@ export interface AgentFileSearchPage {
 }
 
 export async function searchAgentFiles(query: AgentFileSearchQuery, context: AgentToolExecutionContext): Promise<AgentFileSearchPage> {
+  if (!validFileLabelSearch(query)) throw new Error('文件标签筛选无效，请重新选择文件标签');
   const match = createAgentFileGlob(query.glob);
   if (query.scope === 'host') {
     const result = await queryAgentHostFiles('search', query, context.signal);

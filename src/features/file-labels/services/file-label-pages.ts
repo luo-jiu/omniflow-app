@@ -1,3 +1,4 @@
+import { ApiResponseError, resolveApiFailureKind } from '@/service/request/api-error';
 import { queryFileLabelChildren, queryFileLabelResults, type FileLabelResult } from './file-label-results.api';
 
 export interface LabelPage {
@@ -9,6 +10,7 @@ export interface LabelPage {
   cursor?: string;
   request?: symbol;
   error?: string;
+  invalidFilter?: boolean;
 }
 
 export function labelPageKey(parentId: number | null, keyword: string) {
@@ -80,6 +82,10 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
     } catch (error) {
       const current = pages.get(key);
       if (current && current.request === pending.request) {
+        if (error instanceof ApiResponseError && resolveApiFailureKind(error) === 'invalid-file-label') {
+          publish(key, { parentId, keyword, entries: [], loading: false, invalidFilter: true, error: 'INVALID_FILE_LABEL' });
+          return;
+        }
         const retained = replacing ? { stale: true } : { entries: [...entries.values()], cursor };
         publish(key, { ...current, ...retained, loading: false, request: undefined, error: error instanceof Error ? error.message : '读取节点失败' });
       }

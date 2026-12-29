@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 export type SystemWorkspaceView = 'overview' | 'settings' | 'uploads' | 'recycle-bin' | 'profile' | 'resource-monitor';
 
-export type SettingsWorkspaceSection = 'home' | 'tags' | 'storage' | 'browser-mappings';
+export type SettingsWorkspaceSection = 'home' | 'storage' | 'browser-mappings';
 
 export type SystemWorkspaceReturnMode = 'search-home' | 'file-viewer' | 'browser' | 'tools';
 

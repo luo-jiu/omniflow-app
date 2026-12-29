@@ -1,3 +1,5 @@
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import type { AgentToolExecutionRequest, AgentToolResult } from '@/shared/agent/agent.types';
 import type { AgentRendererToolOutcome, AgentRendererToolExecutorDependencies } from './agent-tool-executor';
 import { assertAgentLibraryActionScope, executeAgentLibraryAction } from './agent-library-actions';
@@ -18,6 +20,7 @@ function bounded(value: unknown): AgentToolResult { const result = value as Agen
 
 export async function executeAgentLibraryBatch(request: AgentToolExecutionRequest, deps: AgentRendererToolExecutorDependencies = {}): Promise<AgentRendererToolOutcome> {
   const input = request.input;
+  const t = getTranslator(getCurrentAppLanguage());
   if (!hasAgentLibraryBatchScope(input, request.appContext.libraryId) || input.libraryId === undefined) {
     const { minItems, maxItems } = AGENT_LIBRARY_BATCH_LIMITS;
     return { result: { ok: false, message: `批量操作需要 ${minItems} 至 ${maxItems} 个 actions，并且必须属于当前资料库` } };
@@ -30,7 +33,7 @@ export async function executeAgentLibraryBatch(request: AgentToolExecutionReques
     try {
       deps.signal?.throwIfAborted();
       if (!isAgentLibraryBatchAction(action)) {
-        throw new Error(operationName(action) === 'tag.update' ? '需要明确 nodeId' : '不支持的批量操作');
+        throw new Error(operationName(action) === 'tag.update' ? t('agent.fileLabel.invalid') : '不支持的批量操作');
       }
       const { operation: toolName, ...actionInput } = action;
       const childInput: Record<string, unknown> = { ...actionInput, libraryId };
@@ -65,7 +68,9 @@ export async function executeAgentLibraryBatch(request: AgentToolExecutionReques
   }
   const counts = Object.fromEntries(states.map(state => [state, results.filter(item => item.status === state).length]));
   const hasCommitted = results.some(item => item.status === 'committed');
-  const result = bounded({ ok: true, message: `批量操作完成 ${results.length}/${input.actions.length} 项`, data: {
+  // A restored batch containing only rejected operations must not report a successful write.
+  const message = t('agent.batch.receipt', { total: results.length, committed: counts.committed, unknown: counts.commit_unknown });
+  const result = bounded({ ok: hasCommitted, message, data: {
     mutationCommitState: hasCommitted ? 'committed' : results.some(item => item.status === 'commit_unknown') ? 'commit_unknown' : 'uncommitted', operationId: request.executionId,
     affectedParentIds: [...new Set(results.filter(item => item.status === 'committed').flatMap(item => Array.isArray(item.affectedParentIds) ? item.affectedParentIds as number[] : []))],
     revision: request.appContext.libraryId, results, counts,

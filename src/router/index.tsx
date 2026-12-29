@@ -1,4 +1,4 @@
-import type { RouteObject } from 'react-router-dom'
+import { Navigate, type RouteObject } from 'react-router-dom'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { LibraryEntrySkeleton, LoadingLibraryDetail } from '@/views/library/detail/LibraryEntrySkeleton'
 import { RequireAuth, RootRedirect } from './require-auth'
@@ -39,7 +39,6 @@ const Libraries = lazyWithChunkRecovery(() => import('@/views/library'))
 const LibraryDetail = lazyWithChunkRecovery(() => import('@/views/library/detail'))
 const enteringLibrary = <LibraryEntrySkeleton />
 const Settings = lazyWithChunkRecovery(() => import('@/views/settings'))
-const TagManagement = lazyWithChunkRecovery(() => import('@/views/tag-management'))
 const BrowserFileMappings = lazyWithChunkRecovery(() => import('@/views/browser-file-mappings'))
 const StorageSettings = lazyWithChunkRecovery(() => import('@/views/storage-settings'))
 const RecycleBin = lazyWithChunkRecovery(() => import('@/views/recycle-bin'))
@@ -106,7 +105,7 @@ const routes: RouteObject[] = [
     path: '/settings/tags',
     element: (
       <RequireAuth>
-        <TagManagement />
+        <Navigate to="/settings" replace />
       </RequireAuth>
     )
   },

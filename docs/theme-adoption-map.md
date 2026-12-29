@@ -53,7 +53,7 @@ macOS侧栏的`surface.sidebarVibrancy`着色层与原生材质是明确边界�
 | [旧设置独立页](../src/views/settings/index.tsx) | **变量已接，交互独立** | 尚未随工作区设置迁移；不能因为同名页面的一处改动就认为两个入口都完成。后续核对路由消费者后迁移其操作按钮与专用切换 |
 | [AI服务样式](../src/features/ai-services/styles.ts)、[模型控件](../src/features/ai-services/components/AIModelSettingsControl.tsx) | **变量已接，交互独立** | `.ai-service-row.is-active`、行内操作、模型/推理菜单和上下文输入各有状态；先保持既有键盘、拖拽和菜单布局，迁移视觉入口 |
 | [存储设置](../src/views/storage-settings/index.tsx)、[浏览器文件映射](../src/views/browser-file-mappings/index.tsx) | **变量已接，交互独立** | toolbar描边按钮、列表和紧凑编辑弹框重复局部规则；适合使用outline按钮及既有CompactModal |
-| [标签管理](../src/views/tag-management/index.tsx) | **变量已接，交互独立**；标签颜色/文字色/色盘是**用户内容例外** | 表格、过滤、目标chip和弹框操作可迁移；`form.color/textColor`、预设色盘、预览白字fallback代表标签作者选择，不能全替换成主题色。`.tag-editor-tone-button`的固定文字色目前对应空色块按钮，不据此当正文风险 |
+| [文件标签](../src/features/file-labels/components/FileLabelColorEditor.tsx) | 色盘和用户自选颜色保留 | 编辑弹框共用主题背景、文字与描边，色点继续显示用户选定颜色。 |
 | [Cookie设置](../src/features/embedded-browser/cookies/components/EmbeddedBrowserCookieSettings.tsx)、[密码设置](../src/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSettings.tsx) | **变量已接，交互独立**；危险按钮hover仍有固定白前景 | 危险动作应成对核对前景与底色。当前使用`semi-color-danger`作实心底，不能假设它永远是可配白字的深红；可先采用现有危险浅底规则 |
 | [密码保存条](../src/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSaveBar.tsx)、[自动填充条](../src/features/embedded-browser/passwords/components/EmbeddedBrowserAutoFillBar.tsx) | **变量已接，交互独立**；保存主按钮固定白前景 | 主操作用accent.foreground与共享主按钮三态，关闭/忽略复用轻量按钮；不读取或改变密码事实 |
 | [AppUpdateSettings](../src/features/app-update/components/AppUpdateSettings.tsx)、[浏览器外部工具设置](../src/features/embedded-browser/external-tools/components/EmbeddedBrowserExternalToolSettings.tsx) | **变量/Semi控件已接** | 继续通过Semi适配统一基础色；自写容器与说明不因组件库变色自动满足全部样板层次 |

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/service/request/ipcRequest', () => ({ ipcRequest: request }));
 
-import { queryFileLabelChildren, queryFileLabelResults, queryFolderArtworkCoverIds, queryLibraryNodeMetadata } from './file-label-results.api';
+import { queryLibraryNames, queryFileLabelChildren, queryFileLabelResults, queryFolderArtworkCoverIds, queryLibraryNodeMetadata } from './file-label-results.api';
 
 const entry = { id: 25, libraryId: 3, parentId: 7, name: 'Notes', type: 'file', path: '/Work/Notes.txt', ext: 'txt' };
 
@@ -17,8 +17,21 @@ describe('file label results', () => {
     expect(page.nextCursor).toBe('next');
     expect(request.mock.calls[0][0]).toBe('/v1/nodes/metadata/query');
     expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
-      libraryId: 3, mode: 'search', tagIds: [18], keyword: 'Notes%', cursor: 'current', limit: 60, includeCovers: true,
+      libraryId: 3, mode: 'search', usage: 'file_label', tagIds: [18], keyword: 'Notes%', cursor: 'current', limit: 60, includeCovers: true,
     });
+  });
+
+  it('requires a non-empty name for library search without bypassing label validation', async () => {
+    await expect(queryLibraryNames(3, '   ')).rejects.toThrow();
+    await expect(queryFileLabelResults(3, 0, undefined, 'notes')).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce({ data: { entries: [entry], hasMore: false } });
+    expect((await queryLibraryNames(3, ' Notes% ', 'current')).entries).toMatchObject([entry]);
+    expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+      libraryId: 3, mode: 'search', keyword: 'Notes%', cursor: 'current', limit: 60, includeCovers: true,
+    });
+    request.mockResolvedValueOnce({ data: { entries: [{ ...entry, libraryId: 6 }], hasMore: false } });
+    await expect(queryLibraryNames(3, 'Notes')).rejects.toThrow();
   });
 
   it('queries a direct directory without imposing a tag, and validates returned parents', async () => {

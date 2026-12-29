@@ -1,10 +1,10 @@
 import { useId, useRef, useState } from 'react';
-import { ColorPicker } from '@douyinfe/semi-ui';
+import { ColorButton, FileLabelColorEditor } from './FileLabelColorEditor';
 import styled from 'styled-components';
 import { CompactModal } from '@/components/ui/compact-modal';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { ThemeButton, ThemeInput, ThemeSurface } from '@/components/ui/theme-foundation';
-import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { ThemeButton, ThemeInput } from '@/components/ui/theme-foundation';
+import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { formatFileLabelPresetName, type FileLabelPresetKey } from '@/shared/file-label-presets';
 import type { MessageKey, MessageValues } from '@/shared/i18n';
@@ -161,24 +161,6 @@ const Panel = styled.div`
   }
 `;
 
-const ColorEditor = styled(ThemeSurface)`
-  justify-self: end;
-  padding: 10px;
-  border-radius: var(--app-radius-medium);
-
-  .semi-colorPicker-colorChooseArea {
-    border-radius: var(--app-radius-small);
-  }
-
-  .semi-colorPicker-colorSlider {
-    margin-block-start: 10px;
-  }
-
-  .semi-colorPicker-formatSelect {
-    display: none;
-  }
-`;
-
 const ChoiceButton = styled.button`
   ${selectableItemStyles}
   display: flex;
@@ -245,20 +227,6 @@ const ChoiceButton = styled.button`
     border-width: 0 1.5px 1.5px 0;
     transform: translateY(-1px) rotate(45deg);
   }
-`;
-
-const ColorButton = styled.button`
-  ${focusVisibleStyles}
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--app-radius-medium);
-  background: transparent;
-  cursor: pointer;
 `;
 
 function choiceState(choice: FileLabelChoice, draft: FileLabelPickerDraft) {
@@ -427,21 +395,10 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
           </ColorButton>
         </div>}
       </div>
-      {draft.creating && colorPickerOpen && <ColorEditor $surface="popover" id={colorEditorId} role="group" aria-label={t('tags.filePicker.customColor')}>
-        <ColorPicker
-          value={ColorPicker.colorStringToValue(draft.customColor)}
-          onChange={({ hex }) => {
-            if (/^#[\da-f]{6}$/i.test(hex)) {
-              setDraft(current => ({ ...current, customColor: hex.toUpperCase() }));
-            }
-          }}
-          width={220}
-          height={108}
-          alpha={false}
-          eyeDropper={false}
-          defaultFormat="hex"
-        />
-      </ColorEditor>}
+      {draft.creating && colorPickerOpen && <FileLabelColorEditor
+        id={colorEditorId} color={draft.customColor}
+        onChange={customColor => setDraft(current => ({ ...current, customColor }))}
+      />}
     </Panel>
   </CompactModal>;
 }

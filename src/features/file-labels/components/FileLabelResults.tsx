@@ -65,6 +65,12 @@ function ScopedDisplayPreferences({ storageKey, children }: { storageKey: string
 
 export function FileLabelResults(props: FileLabelResultsProps) {
   const shared = useContext(DisplayContext);
+  const { t } = useI18n();
+  const { label, libraryId } = props;
+  if (label.usage !== 'file_label' || label.libraryId !== libraryId || label.deleted || label.legacy
+    || !Number.isSafeInteger(label.id) || (label.id <= 0 && !label.presetKey)) {
+    return <span role="alert">{t('tags.results.invalidFilter')}</span>;
+  }
   const content = <ScopedFileLabelResults key={getFileLabelOrderKey(props.label)} {...props} />;
   if (shared) return content;
   return <FileLabelDisplayPreferences libraryId={props.libraryId} accountScope={props.accountScope}>{content}</FileLabelDisplayPreferences>;

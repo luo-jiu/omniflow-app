@@ -2,7 +2,7 @@
 
 更新时间：2026-10-02
 
-状态：资料库标签基础已实施；Agent 自动打标流程仍为设计草稿。当前契约以[资料库标签](../../../omniflow-go/docs/architecture/library-tags.md)、[标签管理](../tag-management.md)和[Agent 标签工具](../agent-library-tags.md)为准。本文保留未决定的粒度、写入模式和交互空间，不把建议作为实现要求。
+本文保留 2026-10-02 的调研快照。下文对属性标签、分类、管理页和 ASMR 编辑器的描述均已过时。现在仅支持文件标签，详见[服务契约](../../../omniflow-go/docs/architecture/library-tags.md)、[文件标签](../tag-management.md)和[Agent 文件标签工具](../agent-library-tags.md)。
 
 适用范围：普通文件、目录、内置类型和归档资源的标签，以及指定目录范围内的 Agent 辅助整理。搜索入口与结果展示另见[文件搜索调研](file-search-notes.md)。
 

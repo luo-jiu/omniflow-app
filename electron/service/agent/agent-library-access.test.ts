@@ -130,6 +130,7 @@ describe('Client-owned Agent directory authorization', () => {
     ['a deletion', { actions: [{ operation: 'file.delete', nodeId: 11 }] }],
     ['a nested batch', { actions: [{ operation: 'library.batch', actions: [tag] }] }],
     ['an implicit selection for tagging', { actions: [{ operation: 'tag.update', addTagIds: [1] }] }],
+    ['a retired tag plan', { actions: [{ ...tag, dimension: 'creator' }] }],
     ['a tag path masking another node ID', { actions: [{ ...tag, path: '/docs/a.txt' }] }],
   ] as const)('rejects %s before reading or requesting batch scope', async (_reason, input) => {
     const { guard, call, read, approve } = fixture('group', 'read-write', undefined, undefined, undefined, [11]);

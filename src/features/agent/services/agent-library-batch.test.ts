@@ -25,7 +25,7 @@ describe('executeAgentLibraryBatch', () => {
   it('requires the library stamped by main and enforces the same action limit before dispatch', async () => {
     const action = () => ({ operation: 'file.rename', nodeId: 11, name: 'new.txt' });
     const actions = Array.from({ length: AGENT_LIBRARY_BATCH_LIMITS.maxItems }, action);
-    for (const input of [{ actions }, { actions, libraryId: 4 }, { libraryId: 3, actions: [] }, { libraryId: 3, actions: [...actions, action()] }]) {
+    for (const input of [{ actions }, { actions, libraryId: 3, usage: 'content' }, { actions, libraryId: 4 }, { libraryId: 3, actions: [] }, { libraryId: 3, actions: [...actions, action()] }]) {
       expect((await executeAgentLibraryBatch({ ...request([]), input })).result.ok).toBe(false);
     }
     expect(executeAgentLibraryAction).not.toHaveBeenCalled();
@@ -64,12 +64,24 @@ describe('executeAgentLibraryBatch', () => {
       { operation: 'tag.update', path: '/docs/a', nodeId: 21, addTagIds: [1] },
       { operation: 'tag.update', path: '/docs/a', addTagIds: [1] },
       { operation: 'file.delete', nodeId: 11 },
+      { operation: 'tag.update', nodeId: 11, usage: 'content', addTagIds: [8] },
+      { operation: 'file.rename', nodeId: 11, name: 'new.txt', addTagIds: [8] },
       { operation: 'file.rename', nodeId: 11, name: 'new.txt' },
     ]), { assertOwner: vi.fn(), readLibraryNode });
     expect(readLibraryNode).not.toHaveBeenCalled();
     expect(readAgentLibraryNode).not.toHaveBeenCalled();
     expect(executeAgentLibraryAction).toHaveBeenCalledOnce();
-    expect(outcome.result.data).toMatchObject({ counts: { uncommitted: 3, committed: 1 } });
+    expect(outcome.result.data).toMatchObject({ counts: { uncommitted: 5, committed: 1 } });
+  });
+
+  it('never reports a retired-only plan as a successful batch', async () => {
+    const action = { operation: 'tag.update', nodeId: 11, usage: 'content', addTagIds: [8] };
+    const outcome = await executeAgentLibraryBatch(request([action]));
+    expect(outcome.result).toMatchObject({ ok: false, data: {
+      mutationCommitState: 'uncommitted', results: [{ status: 'uncommitted', message: expect.stringContaining('文件标签') }],
+    } });
+    expect(readAgentLibraryNode).not.toHaveBeenCalled();
+    expect(executeAgentLibraryAction).not.toHaveBeenCalled();
   });
 
   it('checks the owner before the initial tag read and revalidates node identity before writing', async () => {

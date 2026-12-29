@@ -45,6 +45,10 @@ describe('library.batch provider and main contract', () => {
 
   it.each([
     { operation: 'library.batch' },
+    { operation: 'tag.update', nodeId: 11, usage: 'content', addTagIds: [8] },
+    { operation: 'tag.update', nodeId: 11, dimension: 'creator', addTagIds: [8] },
+    { operation: 'tag.update', nodeId: 11, addTagIds: [8, 8] },
+    { operation: 'file.rename', nodeId: 11, name: 'a', addTagIds: [8] },
     { operation: 'file.delete', nodeId: 11 },
     { operation: 'plugin.rename', nodeId: 11 },
     { operation: 'tag.update', path: '/docs/a.txt', addTagIds: [1] },

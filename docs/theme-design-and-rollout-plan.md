@@ -21,7 +21,7 @@
 | 当前事实 | 代码依据 | 规划归属 |
 | --- | --- | --- |
 | 自定义强调色只改主色、链接、焦点，已有悬停/按下/前景角色未一起变化 | [AppearanceSettings](../src/features/appearance/AppearanceSettings.tsx) | T2 确定成套关系 |
-| 初始Semi适配缺`bg-3/4`和独立禁用变量；本批已接现有表面/文字/填充角色 | [适配器](../src/features/appearance/theme-adapters.ts)、[标签管理](../src/views/tag-management/index.tsx) | T2基础接线，消费范围见通用主题基础 |
+| 初始Semi适配缺`bg-3/4`和独立禁用变量；本批已接现有表面/文字/填充角色 | [适配器](../src/features/appearance/theme-adapters.ts)、[文件标签](../src/features/file-labels/components/FileLabelColorEditor.tsx) | T2基础接线，消费范围见通用主题基础 |
 | 侧栏图标按钮、菜单、设置管理按钮各自定义不同 hover 组合 | [侧栏按钮](../src/views/library/detail/icon-button-styles.ts)、[菜单](../src/components/ui/menu-content/index.tsx)、[设置](../src/views/settings/index.tsx) | T1/T2 区分控件类型并固化状态规则；不能只凭不同就判断为错误 |
 | 视频控制面板、进度条仍有独立固定配色 | [视频样式](../src/features/file-viewer/components/video-viewer/style.ts) | T3 媒体外围适配，保留实际内容原色 |
 

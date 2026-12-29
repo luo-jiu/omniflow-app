@@ -1,3 +1,7 @@
+import { validFileLabelSearch } from '@/shared/agent/agent-file-labels';
+import { ApiResponseError, resolveApiFailureKind } from '@/service/request/api-error';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { ipcRequest } from '@/service/request/ipcRequest';
 import { ensureStorageProviderAvailable } from '@/features/resource-monitor/services/storage-provider-health';
 import { normalizeAgentLibraryDirectoryPath, splitAgentLibraryDirectoryPath } from '@/shared/agent/agent-library-path';
@@ -16,6 +20,7 @@ export interface LibraryMetadataQuery {
   keyword?: string;
   nodeType?: 'dir' | 'file';
   tagIds?: number[];
+  usage?: 'file_label';
   tagMatchMode?: 'ANY' | 'ALL';
   cursor?: string;
   limit?: number;
@@ -109,6 +114,7 @@ export async function executeAgentLibraryQuery(
 ): Promise<AgentLibraryReadResult> {
   if (!Number.isSafeInteger(libraryId) || libraryId <= 0) throw new Error('资料库范围无效');
   if (!['list', 'search', 'resolve', 'stat'].includes(query.kind) || (query.path && (query.nodeId || query.directoryId))) throw new Error('资料库查询参数冲突');
+  if (!validFileLabelSearch(query)) throw new Error(getTranslator(getCurrentAppLanguage())('tags.results.invalidFilter'));
   let limit = query.limit ?? 50;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('limit 必须在 1 到 100 之间');
   if (query.kind === 'resolve' || query.kind === 'stat') {
@@ -131,7 +137,13 @@ export async function executeAgentLibraryQuery(
     const page = await read(libraryId, {
       mode: query.kind === 'list' ? 'children' : 'search', limit, cursor: query.cursor,
       ...(query.kind === 'list' ? { parentId: directory?.id } : { ancestorId: directory?.id }),
-      keyword: query.keyword, nodeType: query.nodeType, tagIds: query.tagIds, tagMatchMode: query.tagMatchMode,
+      keyword: query.keyword, nodeType: query.nodeType,
+      ...(query.tagIds ? { usage: 'file_label', tagIds: query.tagIds, tagMatchMode: query.tagMatchMode } : {}),
+    }).catch(error => {
+      if (error instanceof ApiResponseError && resolveApiFailureKind(error) === 'invalid-file-label') {
+        throw new Error(getTranslator(getCurrentAppLanguage())('tags.results.invalidFilter'));
+      }
+      throw error;
     });
     try {
       return normalizeAgentLibraryReadResult({

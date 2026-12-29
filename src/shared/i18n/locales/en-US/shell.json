@@ -42,8 +42,6 @@
   "shell.settings.watchDirectoryFailed": "Couldn’t choose a watched folder.",
   "shell.settings.choose": "Choose",
   "shell.settings.manage": "Manage",
-  "shell.settings.tagManagement": "Tag management",
-  "shell.settings.tagManagementHelp": "Manage tag categories, colors, order, and availability.",
   "shell.settings.storage": "Storage management",
   "shell.settings.storageHelp": "Manage storage providers and file routing rules.",
   "shell.settings.browserMapping": "Browser file associations",

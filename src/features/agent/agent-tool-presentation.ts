@@ -317,8 +317,6 @@ const TOOL_TITLES: Record<string, string> = {
   'file.copy': '复制文件',
   'recycle.list': '查询回收站',
   'recycle.restore': '恢复文件',
-  'tag.list': '查询标签',
-  'tag.update': '修改标签',
   'library.batch': '批量整理文件',
   'operation.verify': '核对操作结果',
   'file.grep': '搜索文件正文',
@@ -341,6 +339,7 @@ const libraryLabels = new Map<string, MessageKey>([
   ['library.document.inspect', 'agent.document.inspect'], ['library.document.query', 'agent.document.query'],
   ['library.document.read', 'agent.document.read'], ['library.document.view', 'agent.document.view'],
   ['library.batch', 'agent.batch.title'],
+  ['tag.list', 'agent.fileLabel.list'], ['tag.update', 'agent.fileLabel.update'],
 ]);
 
 export function buildAgentToolSummary(activity: AgentToolActivitySnapshot, libraryId: number, t: Translate = getTranslator()): {
@@ -453,7 +452,9 @@ export function getAgentToolTitle(activity: AgentToolActivitySnapshot): string {
   return getAgentToolNameTitle(activity.call.name);
 }
 
-export function getAgentToolNameTitle(toolName: string): string {
+export function getAgentToolNameTitle(toolName: string, t: Translate = getTranslator()): string {
+  const label = libraryLabels.get(toolName);
+  if (label) return t(label);
   return TOOL_TITLES[toolName] || toolName;
 }
 

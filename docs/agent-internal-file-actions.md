@@ -16,7 +16,7 @@ Agent 的内部文件工具直接使用资料库接口，不把逻辑路径当�
 | 复制 | file.copy：path/nodeId + parentPath/parentId，可选副本 name；目录必须 recursive=true，冲突默认 error，可选 auto_rename |
 | 删除 | file.delete：资料库 path 或已确认 nodeId，目录需要 recursive=true |
 | 回收站浏览与恢复 | recycle.list 按 keyword 查询；recycle.restore 用实际回收站 nodeId 恢复原位置 |
-| 标签 | tag.list 查询目录/节点标签；tag.update 按明确 addTagIds/removeTagIds 原子增删，保留其他关系 |
+| 文件标签 | tag.list 查询当前库或指定节点的文件标签，tag.update 按明确 addTagIds/removeTagIds 原子增删，保留其他关系 |
 | 内置类型 / 归档 | node.configure：path/nodeId 二选一，builtInType/archiveMode 至少一个；library.batch 可逐项组合 |
 
 普通操作不提供覆盖语义，名称不得混用路径。多级新目录依次创建，父目录必须存在。恢复到原位置遇到冲突明确失败，不能自动永久删除冲突项。复制在原存储中生成独立对象，每次最多1000节点、1 GiB、后端120秒；它复制内容和目录结构，不复制标签、归档/展示配置或历史，源存储必须可达。复制和标签写入必须使用本轮新后端，不能把旧服务器的404误判为能力已经可用。标签细节见 [标签工具](agent-library-tags.md)，统一 UI 同步见 [节点变更同步](internal-node-ui-synchronization.md)。
@@ -55,7 +55,7 @@ Broker 仅为同一配置操作合并最终核对字段，不能替换已提交�
 - 复用 `softDeleteNodeSubtree`：收集后代、执行提交前检查、请求后端、记录提交事实、清理草稿和 Viewer 恢复快照。后端成功即提交回执，不因随后取消、刷新失败或本地清理失败而反转成功。
 - HTTP 明确拒绝返回 `uncommitted`；请求发出后连接中断等无法确定的失败返回 `commit_unknown`，提示核对原目录及回收站，禁止盲目重试。
 - 新基础写工具共用 mutationCommitState 三态与 committing 阶段通知；file.write/file.delete 保留原兼容字段。完全访问直接执行可恢复操作，其他权限模式使用统一审批。两种路径定位在执行开始与提交前按 owner、library、父目录、名称、类型和版本复验；复制和移动禁止指向自身或子目录。后端复制与标签同步开放 HTTP/CLI/dry-run。
-- recycle.list 与 tag.list 的正文 JSON 均有字节上限。recycle.list 的实际条目可少于 limit，nextOffset 按实际交付条数前进，revision 绑定快照和查询条件；不输出存储 URL/key。tag.list 使用服务端 nextCursor 续页，并保持 nodeId/keyword/dimension 不变；超出输出预算时明确失败，须减小 limit、使用相同 cursor 重试，不截短页面后跳到下一页。计划 schema 的 toolName enum 从当前冻结业务工具生成，模型可选名称与运行时校验一致；没有用静态模型名单授予工具。
+- recycle.list 与 tag.list 的正文 JSON 均有字节上限。recycle.list 的实际条目可少于 limit，nextOffset 按实际交付条数前进，revision 绑定快照和查询条件；不输出存储 URL/key。tag.list 只返回当前库的文件标签，使用服务端 nextCursor 续页，并保持 nodeId/keyword 不变；超出输出预算时明确失败，须减小 limit、使用相同 cursor 重试，不截短页面后跳到下一页。计划 schema 的 toolName enum 从当前冻结业务工具生成，模型可选名称与运行时校验一致；没有用静态模型名单授予工具。
 
 ## 界面同步
 

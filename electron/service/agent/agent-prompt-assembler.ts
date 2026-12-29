@@ -191,7 +191,7 @@ function agentFileRoutingPrompt(capabilities: readonly string[]): string {
   }
   if (available.has('tag.update')) {
     const lookup = available.has('tag.list') ? `用 ${providerToolName('tag.list')} ` : '先';
-    rules.push(`${lookup}确认标签ID/范围，${providerToolName('tag.update')} 只增删指定标签，保留其余。`);
+    rules.push(`${lookup}确认当前库文件标签ID/范围，${providerToolName('tag.update')} 只增删指定文件标签，保留其余。旧属性标签不可用，不能忽略筛选条件或改用同名标签。`);
   }
   if (available.has('library.batch')) {
     rules.push(`${providerToolName('library.batch')} 提交已明确的多项操作，核对results/counts；保留部分成功，冲突或commit_unknown逐项核对，不重做整批。`);

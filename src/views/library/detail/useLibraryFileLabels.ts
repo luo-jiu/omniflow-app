@@ -9,7 +9,10 @@ import { readFileLabelPresets, resolveFileLabelPresets } from '@/features/file-l
 import { getFileLabelOrderKey, QUICK_FILE_LABEL_COUNT, type FileLabelOrderKey } from '@/features/file-labels/services/file-label-quick-actions';
 import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, type TagItem } from '@/features/tag-management/services/tag.api';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
-import { findFileLabelPreset } from '@/shared/file-label-presets';
+import { useLiveI18n } from '@/shared/i18n/react';
+import { findFileLabelPreset, formatFileLabelPresetName } from '@/shared/file-label-presets';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { ApiResponseError, resolveApiFailureKind } from '@/service/request/api-error';
 import { getTranslator } from '@/shared/i18n';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 
@@ -31,21 +34,35 @@ function readLabelOrder(storageKey: string): readonly LabelKey[] {
 }
 
 function readCustomLabels(libraryId: number, cursor?: string) {
-  return queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, limit: SIDEBAR_PAGE_SIZE, cursor });
+  return queryLibraryTags({ libraryId, usage: 'file_label', limit: SIDEBAR_PAGE_SIZE, cursor });
 }
 
 async function readCustomLabelsById(libraryId: number, ids: number[], isCurrent: () => boolean) {
   const tags: TagItem[] = [];
-  for (let start = 0; start < ids.length && isCurrent(); start += MAX_QUERY_IDS) {
-    const batch = ids.slice(start, start + MAX_QUERY_IDS);
-    const page = await queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, ids: batch, limit: batch.length });
-    tags.push(...page.entries);
+  let invalid = false;
+  async function readBatch(batch: number[]): Promise<void> {
+    if (!isCurrent()) return;
+    try {
+      const page = await queryLibraryTags({ libraryId, usage: 'file_label', ids: batch, limit: batch.length });
+      tags.push(...page.entries);
+    } catch (error) {
+      if (!(error instanceof ApiResponseError) || resolveApiFailureKind(error) !== 'invalid-file-label') throw error;
+      // 仅隔离旧页签或本机排序中失效的 ID。保留同批有效标签，其他失败仍须整页报告。
+      invalid = true;
+      if (batch.length === 1) return;
+      const middle = Math.floor(batch.length / 2);
+      await readBatch(batch.slice(0, middle));
+      await readBatch(batch.slice(middle));
+    }
   }
-  return tags;
+  for (let start = 0; start < ids.length && isCurrent(); start += MAX_QUERY_IDS) {
+    await readBatch(ids.slice(start, start + MAX_QUERY_IDS));
+  }
+  return { tags, invalid };
 }
 
 function isCustomFileLabel(tag: TagItem) {
-  return tag.usage === 'file_label' && !tag.presetKey && !tag.deleted;
+  return tag.usage === 'file_label' && !tag.presetKey && !tag.deleted && !tag.legacy;
 }
 
 function mergeCatalog(tags: readonly TagItem[], changes: CatalogChanges) {
@@ -58,6 +75,7 @@ function mergeCatalog(tags: readonly TagItem[], changes: CatalogChanges) {
 }
 
 export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly LabelKey[] = EMPTY_ORDER) {
+  const { locale, translate } = useLiveI18n();
   const accountScope = useViewerAccountScope();
   const backendScope = API_CONFIG.BASE_URL;
   const scopeKey = JSON.stringify([accountScope, backendScope, libraryId]);
@@ -78,6 +96,7 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
   const liveScope = useRef<{ key: string }>();
   // Replay writes that finish while a catalog request is in flight over that request's snapshot.
   const serverRefresh = useRef<Promise<number[] | undefined>>();
+  const warnedInvalidScope = useRef<string>();
   const pendingRead = useRef<CatalogRead | null>(null);
 
   useLayoutEffect(() => {
@@ -121,9 +140,13 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
       if (!isCurrent()) return;
       // A picker can open an off-page tag after this reload captured the IDs to verify.
       const newOpens = [...read.openedDuringReload.values()].filter(tag => !lookupIds.has(tag.id));
-      const tags = mergeCatalog([...newOpens, ...presets.filter(tag => tag.enabled !== 0), ...custom.filter(isCustomFileLabel), ...saved.filter(isCustomFileLabel)], read.changes);
+      const tags = mergeCatalog([...newOpens, ...presets, ...custom.filter(isCustomFileLabel), ...saved.tags.filter(isCustomFileLabel)], read.changes);
       setCatalog({ scopeKey, tags, pagesRead, nextCursor: page.hasMore ? page.nextCursor : undefined });
-      const present = new Set(tags.map(tag => tag.id));
+      if (saved.invalid && warnedInvalidScope.current !== scopeKey) {
+        Toast.warning(getTranslator(getCurrentAppLanguage())('tags.results.invalidFilter'));
+      }
+      warnedInvalidScope.current = saved.invalid ? scopeKey : undefined;
+      const present = new Set(tags.filter(tag => tag.enabled !== 0).map(tag => tag.id));
       const stillOpen = new Set(readContext.current.openLabelKeys);
       return openIds.filter(id => stillOpen.has(id) && !present.has(id));
     } finally {
@@ -162,13 +185,21 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
     }
   }, [accountScope, libraryId, nextCursor, scopeKey]);
 
-  const labels = useMemo(() => {
+  const { labels, disabledLabels } = useMemo(() => {
     const ranks = new Map(order.map((key, index) => [key, index]));
     const tags = catalog?.scopeKey === scopeKey ? [...catalog.tags] : resolveFileLabelPresets(libraryId);
-    return tags.sort((left, right) => (ranks.get(getFileLabelOrderKey(left)) ?? order.length) - (ranks.get(getFileLabelOrderKey(right)) ?? order.length)
+    const displayed = tags.map(tag => tag.id < 0 && tag.presetKey
+      ? { ...tag, name: formatFileLabelPresetName(tag.presetKey, locale) }
+      : tag);
+    displayed.sort((left, right) => (ranks.get(getFileLabelOrderKey(left)) ?? order.length) - (ranks.get(getFileLabelOrderKey(right)) ?? order.length)
       || Number(Boolean(right.presetKey)) - Number(Boolean(left.presetKey))
       || (left.presetKey ? 0 : left.id - right.id));
-  }, [catalog, scopeKey, libraryId, order]);
+    // Only enabled rows can become quick actions, search tabs or drag targets.
+    return {
+      labels: displayed.filter(tag => tag.enabled !== 0),
+      disabledLabels: displayed.filter(tag => tag.enabled === 0 && tag.id > 0 && !tag.deleted && !tag.legacy),
+    };
+  }, [catalog, scopeKey, libraryId, order, locale]);
   const quickLabels = useMemo(() => labels.slice(0, QUICK_FILE_LABEL_COUNT), [labels]);
   const reorderLabel = useCallback((source: LabelKey, target: LabelKey) => {
     if (!accountScope || source === target) return;
@@ -220,7 +251,7 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
   }, [libraryId, scopeKey]);
 
   const rememberLabel = useCallback((tag: TagItem) => {
-    if (liveScope.current?.key !== scopeKey || !accountScope || tag.libraryId !== libraryId) return;
+    if (liveScope.current?.key !== scopeKey || !accountScope || tag.libraryId !== libraryId || tag.usage !== 'file_label' || tag.deleted) return;
     const key = getFileLabelOrderKey(tag);
     if (isCustomFileLabel(tag)) pendingRead.current?.openedDuringReload?.set(tag.id, tag);
     setCatalog(previous => {
@@ -232,18 +263,43 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
   }, [accountScope, libraryId, scopeKey]);
 
   const onCreated = useCallback((tag: TagItem) => {
-    if (tag.libraryId !== libraryId || liveScope.current?.key !== scopeKey) return;
+    if (tag.usage !== 'file_label' || tag.deleted || tag.libraryId !== libraryId || liveScope.current?.key !== scopeKey) return;
     editCatalog(tag.presetKey ?? tag.id, tag);
     onChanged([]);
   }, [editCatalog, libraryId, onChanged, scopeKey]);
 
-  const renameLabel = useCallback(async (tag: TagItem, name: string) => {
+  const enableLabel = useCallback(async (tag: TagItem) => {
+    const scope = liveScope.current;
+    if (scope?.key !== scopeKey || !accountScope || tag.libraryId !== libraryId || tag.id <= 0
+      || tag.usage !== 'file_label' || tag.enabled !== 0 || tag.deleted || tag.legacy) return;
+    try {
+      const updated = await updateLibraryTag(libraryId, tag.id, { enabled: 1 });
+      if (liveScope.current !== scope) return;
+      if (!updated || updated.id !== tag.id || updated.libraryId !== libraryId || updated.enabled !== 1
+        || updated.usage !== 'file_label' || updated.deleted || updated.legacy
+        || getFileLabelOrderKey(updated) !== getFileLabelOrderKey(tag)) {
+        throw new Error('无法核对已启用的文件标签');
+      }
+      editCatalog(getFileLabelOrderKey(tag), updated);
+      onChanged([]);
+      Toast.success(translate('tags.sidebar.enabled', { name: updated.name }));
+    } catch (error) {
+      if (liveScope.current !== scope) return;
+      Toast.error(localizeApiError(error, translate, translate('tags.sidebar.enableFailed', { name: tag.name })));
+    }
+  }, [accountScope, editCatalog, libraryId, onChanged, scopeKey, translate]);
+
+  const renameLabel = useCallback(async (tag: TagItem, name: string, color = tag.color) => {
     const scope = liveScope.current;
     if (scope?.key !== scopeKey || !accountScope || tag.libraryId !== libraryId || !isCustomFileLabel(tag)) return;
-    const updated = await updateLibraryTag(libraryId, tag.id, { name });
+    if (name === tag.name && color === tag.color) return;
+    const updated = await updateLibraryTag(libraryId, tag.id, {
+      ...(name !== tag.name ? { name } : {}),
+      ...(color !== tag.color ? { color } : {}),
+    });
     if (liveScope.current !== scope) return;
     if (!updated || updated.id !== tag.id || updated.libraryId !== libraryId || !isCustomFileLabel(updated)) {
-      throw new Error('无法核对标签名称，请刷新后确认');
+      throw new Error('无法核对文件标签，请刷新后确认');
     }
     editCatalog(tag.id, updated);
     publishChange([]);
@@ -274,7 +330,7 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
 
   return {
     accountScope, scopeKey, refreshFromServer,
-    labels, quickLabels, reorderLabel, rememberLabel, deleteLabel, onChanged, onCreated, removeLabel, renameLabel, revision,
+    labels, disabledLabels, enableLabel, quickLabels, reorderLabel, rememberLabel, deleteLabel, onChanged, onCreated, removeLabel, renameLabel, revision,
     hasMore: Boolean(nextCursor), loadMore,
   };
 }

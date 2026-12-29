@@ -1,3 +1,4 @@
+import ActivitySettings from '@/features/personal-activity/ActivitySettings';
 import PluginManagement from '@/features/plugin-management/PluginManagement';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import FileLabelOpenSetting from '@/features/system-workspace/views/settings/FileLabelOpenSetting';
@@ -352,12 +353,6 @@ const Settings: React.FC = () => {
         </div>
 
         <ManagementSetting
-          title={t('shell.settings.tagManagement')}
-          description={t('shell.settings.tagManagementHelp')}
-          onManage={() => navigate('/settings/tags')}
-        />
-
-        <ManagementSetting
           title={t('shell.settings.browserMapping')}
           description={t('shell.settings.browserMappingHelp')}
           onManage={() => navigate('/settings/browser-file-mappings')}
@@ -375,6 +370,7 @@ const Settings: React.FC = () => {
 
         <section aria-labelledby="standalone-personalization-title">
           <Title id="standalone-personalization-title" heading={3} style={{ fontSize: 16, marginBottom: 7, lineHeight: 1.2 }}>{t('shell.settings.personalization')}</Title>
+          <ActivitySettings />
           <FileLabelOpenSetting />
           <BuiltInMenuSetting />
         </section>

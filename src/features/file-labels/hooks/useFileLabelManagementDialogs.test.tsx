@@ -45,8 +45,8 @@ it('cancels a delete on scope change and ignores a late confirmation', async () 
 
 it('reopens the rename dialog with the submitted draft and error for a retry', async () => {
   const open = vi.fn()
-    .mockResolvedValueOnce({ type: 'rename', name: ' 稍后再读 ' })
-    .mockResolvedValueOnce({ type: 'rename', name: '已读' });
+    .mockResolvedValueOnce({ type: 'rename', name: ' 稍后再读 ', color: '#449944' })
+    .mockResolvedValueOnce({ type: 'rename', name: label.name, color: '#449944' });
   vi.stubGlobal('window', { electronOverlay: { open } });
   const onRename = vi.fn().mockRejectedValueOnce(new Error('已有同名标签')).mockResolvedValueOnce(undefined);
   const onDelete = vi.fn();
@@ -61,10 +61,10 @@ it('reopens the rename dialog with the submitted draft and error for a retry', a
   try {
     await dialogs.renameLabel(label);
     expect(open).toHaveBeenNthCalledWith(2, 'file-label-management', {
-      mode: 'rename', name: label.name, draft: '稍后再读', error: { key: 'tags.management.renameFailed' },
+      mode: 'rename', name: label.name, color: label.color, draft: '稍后再读', draftColor: '#449944', error: { key: 'tags.management.renameFailed' },
     }, expect.any(String));
-    expect(onRename).toHaveBeenNthCalledWith(1, label, '稍后再读');
-    expect(onRename).toHaveBeenNthCalledWith(2, label, '已读');
+    expect(onRename).toHaveBeenNthCalledWith(1, label, '稍后再读', '#449944');
+    expect(onRename).toHaveBeenNthCalledWith(2, label, label.name, '#449944');
   } finally {
     act(() => view.unmount());
   }

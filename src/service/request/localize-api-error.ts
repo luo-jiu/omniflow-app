@@ -3,6 +3,8 @@ import { ApiResponseError, resolveApiFailureKind } from './api-error';
 
 const failureMessages = {
   'node-name-conflict': 'request.error.nameConflict',
+  'retired-tag-transfer': 'tags.results.retiredTransfer',
+  'invalid-file-label': 'tags.results.invalidFilter',
   'library-locked': 'request.error.libraryLocked',
 } satisfies Record<NonNullable<ReturnType<typeof resolveApiFailureKind>>, MessageKey>;
 

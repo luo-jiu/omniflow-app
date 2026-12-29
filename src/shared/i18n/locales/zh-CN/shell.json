@@ -42,8 +42,6 @@
   "shell.settings.watchDirectoryFailed": "选择监听目录失败",
   "shell.settings.choose": "选择",
   "shell.settings.manage": "管理",
-  "shell.settings.tagManagement": "标签管理",
-  "shell.settings.tagManagementHelp": "管理标签场景、颜色、排序和启用状态",
   "shell.settings.storage": "存储管理",
   "shell.settings.storageHelp": "管理多个存储 Provider 和文件分流规则",
   "shell.settings.browserMapping": "浏览器打开映射",

@@ -19,6 +19,7 @@ const { openMenu, thumbnails, download } = vi.hoisted(() => ({
 vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({
   useLibraryDownload: (visible: boolean, libraryId: number) => (target: unknown) => visible && download(libraryId, target),
 }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: {} }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronRightStroked: () => null }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
   useViewerContextMenu: () => ({ openMenu, closeMenu: vi.fn() }),
@@ -111,7 +112,7 @@ it.each([
   vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [child] });
   const onOpen = vi.fn();
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} accountScope="fixture" label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} accountScope="fixture" label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
@@ -189,7 +190,7 @@ async function renderAnimatedDirectory() {
   const ownerDocument = Object.assign(new EventTarget(), { defaultView: host });
   const viewport = Object.assign(new EventTarget(), { ownerDocument, querySelector: () => null });
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />,
     { createNodeMock: element => element.props['data-workspace-scroll'] ? viewport : null });
   });
@@ -270,7 +271,7 @@ it.each(['COMIC', 'VIDEO'])('keeps multi-selection and downloads eligible items 
   vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [unit, file] });
   const onOpen = vi.fn();
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
@@ -307,7 +308,7 @@ it('removes a tag once per tagged node and keeps unconfirmed results and untagge
   vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [tagged, child] });
   const onRemove = vi.fn(async () => [13]);
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={onRemove} />);
   });
   const tree = renderer!.root;
@@ -338,7 +339,7 @@ it('applies the opening preference immediately to list, grid, keyboard and conte
   vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [] });
   const onOpen = vi.fn();
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
@@ -407,7 +408,7 @@ it('keeps forward history within folders and clears it when returning to the tag
   vi.mocked(queryFileLabelChildren).mockImplementation(async (_libraryId, id) => ({ entries: children.get(id) ?? [] }));
   const onNavigate = vi.fn();
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />);
   });
   const tree = renderer!.root;
@@ -473,7 +474,7 @@ it('keeps forward history within folders and clears it when returning to the tag
 
 it.each([true, false])('confirms the removed entry and only notifies navigation in the foreground (visible: %s)', async visibleOnRemoval => {
   vi.useFakeTimers();
-  const label = { id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 };
+  const label = { id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 };
   const otherLabel = { id: 33, name: '蓝色', color: '#4CA0FF' };
   const entry: FileLabelResult = { id: 12, parentId: 4, libraryId: 42, name: '资料入口', type: 'dir' };
   const nested: FileLabelResult = { ...entry, id: 13, parentId: entry.id, name: '入口子目录' };
@@ -549,7 +550,7 @@ async function openPhotoFolders() {
     entries: id === dir.id ? [nested, parentImage] : id === nested.id ? [deepest, currentImage] : [],
   }));
   const view = (revision = 0) => <FileLabelResults libraryId={42} accountScope="fixture" revision={revision}
-    label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
     renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />;
   await act(async () => { renderer = create(view()); });
   const tree = renderer!.root;
@@ -642,7 +643,7 @@ it('mounts the compact toolbar only for the active label view and restores a non
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
   const render = (visible: boolean) => (
     <WorkspaceVisibilityContext.Provider value={visible}>
-      <FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      <FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
         renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
     </WorkspaceVisibilityContext.Provider>
   );
@@ -692,7 +693,7 @@ it('starts a fresh two-minute preview retention window on each workspace switch'
   vi.useFakeTimers();
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
   const render = (active: boolean) => <WorkspaceVisibilityContext.Provider value={active}>
-    <FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    <FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
   </WorkspaceVisibilityContext.Provider>;
   const retained = () => vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].retainPreviews;
@@ -720,7 +721,7 @@ it('opens videos from the list, menu or grid double-click and keeps other previe
   const onOpen = vi.fn();
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [video, image, pdf, text, audio, otherVideo] });
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
@@ -756,7 +757,7 @@ it('plays a single video from its file ID but keeps the folder identity and the 
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [unit, archive, empty] });
   const onOpen = vi.fn();
   await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
       renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
@@ -793,7 +794,7 @@ it('shares layout and bounded desktop zoom across retained tabs and restores the
   const render = (tag: number, visible = true) => (
     <FileLabelDisplayPreferences libraryId={42}>
       {[32, 33, 34].map(id => <WorkspaceVisibilityContext.Provider key={id} value={id === tag && visible}>
-        <FileLabelResults libraryId={42} label={{ id, name: '测试标签', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+        <FileLabelResults libraryId={42} label={{ id, name: '测试标签', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
           renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
       </WorkspaceVisibilityContext.Provider>)}
     </FileLabelDisplayPreferences>
@@ -840,7 +841,7 @@ it('keeps the typed filter while the provisional preset resolves to its real ID'
   vi.useFakeTimers();
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
   const render = (id: number) => <FileLabelResults libraryId={42}
-    label={{ id, presetKey: 'red', name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    label={{ id, presetKey: 'red', name: '红色', color: '#FF6566', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 1 }}
     renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />;
   await act(async () => { renderer = create(render(-1)); });
   const field = openNameFilter(renderer!.root);
@@ -860,7 +861,7 @@ it('restores the current label folder, filter and expanded rows when another win
   const nested: FileLabelResult = { id: 13, libraryId: 42, parentId: 12, type: 'dir', name: '曲目' };
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir] });
   vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [nested] });
-  const props = { libraryId: 42, accountScope: 'fixture', label: { id: 5, name: '红色', color: '#f00', sortOrder: 0, enabled: 1 },
+  const props = { libraryId: 42, accountScope: 'fixture', label: { id: 5, name: '红色', color: '#f00', usage: 'file_label' as const, libraryId: 42, sortOrder: 0, enabled: 1 },
     onOpen: vi.fn(), onReveal: vi.fn(), onRemove: vi.fn(), renderToolbar: (controls: React.ReactNode) => controls };
   await act(async () => { renderer = create(<FileLabelResults {...props} transfers={source} />); });
   act(() => activeSection(renderer!.root).findByProps({ 'aria-label': '紧凑网格' }).props.onClick());
@@ -884,7 +885,7 @@ it('transfers a multi-selection but clears it when the workspace loses focus', a
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: files });
   const source = new FileLabelTransferSessions('scope');
   const props = {
-    libraryId: 42, label: { id: 5, name: '红色', color: '#f00', enabled: 1, sortOrder: 0 },
+    libraryId: 42, label: { id: 5, name: '红色', color: '#f00', usage: 'file_label' as const, libraryId: 42, enabled: 1, sortOrder: 0 },
     onOpen: vi.fn(), onReveal: vi.fn(), onRemove: vi.fn(), renderToolbar: (controls: React.ReactNode) => controls,
   };
   await act(async () => { renderer = create(<FileLabelResults {...props} transfers={source} />); });
@@ -912,4 +913,15 @@ it('transfers a multi-selection but clears it when the workspace loses focus', a
   act(() => renderer!.update(render(false)));
   act(() => renderer!.update(render(true)));
   expect(selected()).toEqual([false, false, false]);
+});
+
+it('asks for a new file label before rendering an obsolete restored filter', async () => {
+  await act(async () => {
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, usage: 'content' as never, libraryId: 42,
+      name: '旧分类', color: '#ff6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />);
+  });
+  expect(textContent(renderer!.root.findByProps({ role: 'alert' }))).toContain('重新选择');
+  expect(queryFileLabelResults).not.toHaveBeenCalled();
+  expect(queryFileLabelChildren).not.toHaveBeenCalled();
 });

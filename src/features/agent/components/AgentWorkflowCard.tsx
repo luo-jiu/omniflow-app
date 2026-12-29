@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import {
   IconAlertCircle,
   IconChevronDown,
@@ -275,6 +276,7 @@ export default function AgentWorkflowCard({
   variant = 'timeline',
   workflow,
 }: AgentWorkflowCardProps) {
+  const { t } = useI18n();
   const summary = workflow.totalStepCount > 0
     ? `${workflow.settledStepCount}/${workflow.totalStepCount} · ${RUN_STATUS_LABELS[workflow.status]}`
     : RUN_STATUS_LABELS[workflow.status];
@@ -336,7 +338,7 @@ export default function AgentWorkflowCard({
               <li className="agent-workflow-step" data-status={step.status} key={step.key}>
                 <span className="agent-workflow-step-icon">{statusIcon(step.status)}</span>
                 <span className="agent-workflow-step-title">
-                  {step.title || getAgentToolNameTitle(step.toolName)}
+                  {step.title || getAgentToolNameTitle(step.toolName, t)}
                 </span>
                 <span className="agent-workflow-step-detail" title={step.detail}>{step.detail}</span>
               </li>

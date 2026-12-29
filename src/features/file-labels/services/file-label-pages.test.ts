@@ -1,3 +1,4 @@
+import { ApiResponseError } from '@/service/request/api-error';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLabelPages, labelPageKey } from './file-label-pages';
 import { queryFileLabelChildren, queryFileLabelResults, type FileLabelResult } from './file-label-results.api';
@@ -93,6 +94,20 @@ describe('file label browse pages', () => {
     await pages.load(folder.id, 'ab');
     expect(queryFileLabelChildren).toHaveBeenLastCalledWith(42, folder.id, 'more', 'ab');
     expect(pages.snapshot().get(labelPageKey(folder.id, 'ab'))?.entries).toEqual([child]);
+  });
+
+  it('discards a stale label and cursor without broadening a rejected filter', async () => {
+    const pages = createLabelPages(42, 8);
+    vi.mocked(queryFileLabelResults)
+      .mockResolvedValueOnce({ entries: [folder], nextCursor: 'next' })
+      .mockRejectedValueOnce(new ApiResponseError('invalid', 400, 'A000001', { reason: 'INVALID_FILE_LABEL' }));
+    await pages.load(null, 'search');
+    await pages.load(null, 'search', true);
+    const page = pages.snapshot().get(labelPageKey(null, 'search'));
+    expect(page).toMatchObject({ entries: [], invalidFilter: true, loading: false });
+    expect(page?.cursor).toBeUndefined();
+    expect(queryFileLabelResults).toHaveBeenLastCalledWith(42, 8, 'next', 'search');
+    expect(queryFileLabelChildren).not.toHaveBeenCalled();
   });
 
   it('leaves an uncreated preset empty without querying for a synthetic label ID', async () => {

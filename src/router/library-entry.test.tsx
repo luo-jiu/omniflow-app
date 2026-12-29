@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { MemoryRouter, useRoutes } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider, useRoutes } from 'react-router-dom';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/contexts/auth.context';
@@ -81,4 +81,20 @@ it('keeps the route painted through login recovery, access, cold import and an i
   await act(async () => resolveAccess({ ...allowed, accessLocked: true, unlocked: false }));
   expect(view.root.findAllByType('article')).toHaveLength(0);
   expect(view.root.findByType('h1').children).toEqual(['This library is locked.']);
+});
+
+it.each([[true, '/settings'], [false, '/login']] as const)('replaces the retired tag route after auth (logged in=%s)', async (isLoggedIn, target) => {
+  const legacy = routes.find(route => route.path === '/settings/tags')!;
+  const router = createMemoryRouter([legacy, { path: target, element: <span>Home</span> }], { initialEntries: ['/settings/tags'] });
+  const auth = { loading: false, isLoggedIn, user: isLoggedIn ? { id: 7, username: 'fixture' } : null,
+    login: vi.fn(), register: vi.fn(), setUserInfo: vi.fn(), logout: vi.fn() };
+  try {
+    await act(async () => {
+      view = create(<AuthContext.Provider value={auth}><RouterProvider router={router} /></AuthContext.Provider>);
+    });
+    expect(router.state.location.pathname).toBe(target);
+    expect(router.state.historyAction).toBe('REPLACE');
+  } finally {
+    router.dispose();
+  }
 });

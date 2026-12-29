@@ -16,8 +16,8 @@ it('reformats only virtual names in the fallback palette and dispatches the orig
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   const onResolve = vi.fn();
   const tags = resolveFileLabelPresets(3, [
-    { id: 19, libraryId: 3, name: '小橙子', presetKey: 'orange', color: '#FFA45B', enabled: 1, sortOrder: 1 },
-    { id: 20, libraryId: 3, name: '黄色', presetKey: 'yellow', color: '#FFD654', enabled: 1, sortOrder: 2 },
+    { id: 19, libraryId: 3, usage: 'file_label', name: '小橙子', presetKey: 'orange', color: '#FFA45B', enabled: 1, sortOrder: 1 },
+    { id: 20, libraryId: 3, usage: 'file_label', name: '黄色', presetKey: 'yellow', color: '#FFD654', enabled: 1, sortOrder: 2 },
   ]);
   const entries = buildQuickFileLabelEntries(tags, tag => tag.id === 19);
   const palette = { key: 'quick-file-label-colors', type: 'file-label-palette', entries } as const;

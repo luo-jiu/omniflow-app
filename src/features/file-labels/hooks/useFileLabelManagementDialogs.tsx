@@ -19,7 +19,7 @@ import {
 type Options = {
   scopeKey: string;
   libraryTitle?: string;
-  onRename: (tag: TagItem, name: string) => Promise<void>;
+  onRename: (tag: TagItem, name: string, color?: string) => Promise<void>;
   onDelete: (tag: TagItem) => Promise<void>;
 };
 
@@ -70,7 +70,7 @@ export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename
   }, [scopeKey]);
 
   const open = useCallback(async (mode: FileLabelManagementView['mode'], tag: TagItem) => {
-    if (active.current || (mode !== 'properties' && (tag.presetKey || tag.id <= 0 || tag.legacy || tag.deleted))) return;
+    if (active.current || tag.usage !== 'file_label' || (mode !== 'properties' && (tag.presetKey || tag.id <= 0 || tag.legacy || tag.deleted))) return;
     const operation: Operation = {};
     active.current = operation;
     const token = auth.getToken();
@@ -86,7 +86,7 @@ export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename
       library: libraryTitle ?? (tag.libraryId == null ? undefined : String(tag.libraryId)),
       createdAt: tag.createdAt,
       updatedAt: tag.updatedAt,
-    } : { mode, name: tag.name };
+    } : mode === 'rename' ? { mode, name: tag.name, color: tag.color } : { mode, name: tag.name };
 
     try {
       while (isCurrent()) {
@@ -95,11 +95,13 @@ export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename
         if (view.mode === 'rename' && result.type === 'rename') {
           if (typeof result.name !== 'string') return;
           const name = result.name.trim();
-          if (!name || name === tag.name || Array.from(name).length > FILE_LABEL_NAME_LIMIT) return;
+          const color = result.color ?? tag.color;
+          if (!name || (name === tag.name && color === tag.color) || Array.from(name).length > FILE_LABEL_NAME_LIMIT
+            || (color !== tag.color && (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)))) return;
           try {
-            await callbacks.current.onRename(tag, name);
+            await callbacks.current.onRename(tag, name, color);
           } catch (error) {
-            view = { ...view, draft: name, error: summarizeError(error, 'tags.management.renameFailed') };
+            view = { ...view, draft: name, draftColor: color, error: summarizeError(error, 'tags.management.renameFailed') };
             continue;
           }
           if (isCurrent()) Toast.success(getTranslator(getCurrentAppLanguage())('tags.management.renamed'));

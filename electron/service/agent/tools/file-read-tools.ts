@@ -1,3 +1,4 @@
+import { validFileLabelSearch } from '../../../../src/shared/agent/agent-file-labels';
 import type { AgentDirectoryEntry } from '@/shared/agent/agent.types';
 import { attachmentReadTool } from './attachment-read-tool';
 import { attachmentInspectTool, attachmentViewTool, attachmentQueryTool } from './attachment-document-tools';
@@ -162,6 +163,7 @@ export const fileSearchTool: AgentTool = {
     try {
       const query = input as { glob?: string; scope?: string; path?: string; directoryId?: number; tagIds?: number[] };
       createAgentFileGlob(query.glob);
+      if (!validFileLabelSearch(query)) return { ok: false, message: '文件标签筛选无效，请重新选择文件标签' };
       if (query.scope === 'host' && (!query.path || query.directoryId !== undefined || query.tagIds !== undefined)) {
         return { ok: false, message: '本机搜索必须提供 path，不接受资料库 ID 或标签' };
       }
@@ -169,14 +171,14 @@ export const fileSearchTool: AgentTool = {
     } catch (error) { return { ok: false, message: error instanceof Error ? error.message : 'glob 无效' }; }
   },
   name: 'file.search', risk: 'read', presentation: { groupKind: 'resource-read', operationKind: 'search' },
-  description: '按名称字面包含、glob、类型搜索path子树，scope默认library。host须path，不支持ID/标签。两scope glob一致；内部按候选页过滤，空页hasMore仍须续搜。每页100候选，本机最多5000项，超限用Shell。',
+  description: '按名称字面包含、glob、类型或文件标签搜索path子树，scope默认library。host须path，不支持ID/标签。两scope glob一致；内部按候选页过滤，空页hasMore仍须续搜。每页100候选，本机最多5000项，超限用Shell。',
   inputSchema: {
     type: 'object', additionalProperties: false, properties: {
       ...pagingProperties, directoryId: { type: 'integer', minimum: 1 },
       glob: agentGlobProperty,
       cursor: { type: 'string', maxLength: 4096, description: 'nextCursor 原样传回，筛选条件不变。' },
       keyword: { type: 'string', maxLength: 512, description: '名称中的字面文本，不是 Shell 命令或正则。' },
-      tagIds: { type: 'array', maxItems: 50, items: { type: 'integer', minimum: 1 } },
+      tagIds: { type: 'array', description: '仅接受当前库文件标签 ID，不能传属性标签。', minItems: 1, maxItems: 50, items: { type: 'integer', minimum: 1 } },
       tagMatchMode: { type: 'string', enum: ['ANY', 'ALL'] },
     }, not: { properties: { directoryId: {}, path: {} }, required: ['directoryId', 'path'] },
   },

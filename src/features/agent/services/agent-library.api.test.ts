@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/service/request/ipcRequest', () => ({ ipcRequest: mocks.request }));
 import { executeAgentLibraryQuery, queryLibraryMetadata, resolveAgentLibraryPath } from './agent-library.api';
+import { ApiResponseError } from '@/service/request/api-error';
 import { normalizeAgentLibraryReadResult } from '@/shared/agent/agent-library-query';
 
 const root = { id: 10, parentId: 0, libraryId: 3, name: '根目录', type: 'dir', path: '/', fileSize: 0 };
@@ -41,8 +42,21 @@ describe('Agent library metadata queries', () => {
     mocks.request.mockResolvedValueOnce({ data: { root, entries: [song], hasMore: true, nextCursor: 'next' } });
     const result = await executeAgentLibraryQuery(3, { kind: 'search', keyword: 'song', nodeType: 'file', tagIds: [4], cursor: 'previous', limit: 1 });
     expect(result).toMatchObject({ hasMore: true, nextCursor: 'next', entries: [{ id: 30 }] });
-    expect(JSON.parse(mocks.request.mock.calls[0][1].body)).toMatchObject({ mode: 'search', keyword: 'song', nodeType: 'file', libraryId: 3, tagIds: [4], cursor: 'previous', limit: 1 });
+    expect(JSON.parse(mocks.request.mock.calls[0][1].body)).toMatchObject({ mode: 'search', keyword: 'song', nodeType: 'file', libraryId: 3, usage: 'file_label', tagIds: [4], cursor: 'previous', limit: 1 });
   });
+
+  it('asks to reselect when the server refuses a mixed filter and never retries without the filter', async () => {
+    mocks.request.mockRejectedValueOnce(new ApiResponseError('bad tags', 400, 'A000001', { reason: 'INVALID_FILE_LABEL' }));
+    await expect(executeAgentLibraryQuery(3, { kind: 'search', tagIds: [1, 7], tagMatchMode: 'ALL' })).rejects.toThrow('重新选择');
+    expect(mocks.request).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ dimension: 'creator' }, { contentTagIds: [3] }, { resourceKind: 'ASMR' }, { scope: 'resource' }, { tagDimensions: ['language'] }, { usage: 'content' },
+    { tagIds: [] }, { tagIds: [0] }, { tagMatchMode: 'ANY' }, { tagIds: [1], tagMatchMode: 'some' }])(
+    'rejects obsolete or malformed filters before issuing a broader request %o', async filter => {
+      await expect(executeAgentLibraryQuery(3, { kind: 'search', ...filter } as never)).rejects.toThrow('重新选择');
+      expect(mocks.request).not.toHaveBeenCalled();
+    });
 
   it('rejects missing paths, ambiguous paths, scope violations and changed paths', async () => {
     await expect(resolveAgentLibraryPath(3, '/缺失')).rejects.toThrow('不存在');

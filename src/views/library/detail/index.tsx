@@ -409,6 +409,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   key={fileLabels.scopeKey}
                   libraryId={libraryId}
                   labels={fileLabels.labels}
+                  disabledLabels={fileLabels.disabledLabels}
+                  onEnable={fileLabels.enableLabel}
                   activeLabelId={fileLabelResultsActive ? activeFileLabel?.id ?? null : null}
                   onSelect={openFileLabelResults}
                   onReorder={fileLabels.reorderLabel}

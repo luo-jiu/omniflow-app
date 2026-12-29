@@ -1,3 +1,4 @@
+import ActivitySettings from '@/features/personal-activity/ActivitySettings';
 import PluginManagement from '@/features/plugin-management/PluginManagement';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
@@ -25,7 +26,6 @@ import { getAppPopupContainer } from '@/utils/popup-container';
 import { FileMemorySaverSetting } from '@/features/tab-memory-saver/MemorySaverSelect';
 import BrowserFileMappingsPage from '@/views/browser-file-mappings';
 import StorageSettings from '@/views/storage-settings';
-import TagManagement from '@/views/tag-management';
 import type { SystemWorkspaceViewProps } from '../../types';
 import AppUpdateSettings from '@/features/app-update/components/AppUpdateSettings';
 import FileLabelOpenSetting from './FileLabelOpenSetting';
@@ -185,6 +185,7 @@ const SettingsWrapper = styled.div`
 
 const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
   onSettingsSectionChange,
+  libraryId,
   settingsSection = 'home',
 }) => {
   const lastCategory = useRef('appearance');
@@ -246,10 +247,6 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
     <ThemeFoundationPreview embedded onBack={() => setThemePreviewOpen(false)} />
   </Suspense>;
 
-  if (settingsSection === 'tags') {
-    return <TagManagement embedded onBack={goHome} />;
-  }
-
   if (settingsSection === 'storage') {
     return <StorageSettings embedded onBack={goHome} />;
   }
@@ -280,6 +277,7 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
       <section data-settings-section="personalization" aria-labelledby="settings-personalization-title">
         <h2 className="settings-section-title" id="settings-personalization-title">{t('shell.settings.personalization')}</h2>
+        <ActivitySettings libraryId={libraryId} />
         <FileLabelOpenSetting />
         <BuiltInMenuSetting />
       </section>
@@ -348,12 +346,6 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
           </Button>
         </div>
       </div>
-
-      <ManagementSetting
-        title={t('shell.settings.tagManagement')}
-        description={t('shell.settings.tagManagementHelp')}
-        onManage={() => onSettingsSectionChange?.('tags')}
-      />
 
       <ManagementSetting
         title={t('shell.settings.storage')}

@@ -66,6 +66,8 @@ const Layout = styled.div`
     grid-column: 3;
     min-width: 0;
     overflow: auto;
+    /* WorkspaceSurfaces restores this offset when the header inset changes. */
+    overflow-anchor: none;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
     padding: 24px;

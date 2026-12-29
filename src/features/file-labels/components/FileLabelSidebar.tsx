@@ -4,7 +4,7 @@ import { DndContext, PointerSensor, useSensor, useSensors, type CollisionDetecti
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import styled from 'styled-components';
-import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { buttonStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { DIRECTORY_SECTION_FONT_SIZE, DirectorySectionBody, DirectorySectionHeading } from '@/features/file-explorer/components/directory-tree/DirectorySection';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
@@ -73,6 +73,44 @@ const LabelButton = styled.button`
   }
 `;
 
+const DisabledLabels = styled.div`
+  margin-top: 4px;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--app-border);
+  color: var(--app-text-secondary);
+  font-size: ${DIRECTORY_SECTION_FONT_SIZE};
+
+  h3 {
+    margin: 0;
+    padding-inline: var(--tree-tag-padding, 6px);
+    font: inherit;
+    line-height: 24px;
+    font-weight: 600;
+  }
+
+  .disabled-label {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding-inline-start: var(--tree-tag-padding, 6px);
+  }
+
+  .label-icon { display: grid; place-items: center; }
+  .label-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  button {
+    ${buttonStyles('quiet')}
+    border: 0;
+    border-radius: var(--app-radius-small);
+    padding: 0 6px;
+    line-height: 24px;
+    color: var(--form-action-text, var(--app-accent));
+    cursor: pointer;
+  }
+`;
+
 function AllLabelsIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true">
@@ -118,9 +156,11 @@ function SortableLabel({ label, selected, onSelect, onMenu, onMove }: {
   );
 }
 
-export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, onReorder, onCreate, onRename, onProperties, onDelete, hasMore, onLoadMore }: {
+export function FileLabelSidebar({ libraryId, labels, disabledLabels, onEnable, activeLabelId, onSelect, onReorder, onCreate, onRename, onProperties, onDelete, hasMore, onLoadMore }: {
   libraryId: number;
   labels: readonly TagItem[];
+  disabledLabels: readonly TagItem[];
+  onEnable: (label: TagItem) => Promise<void>;
   activeLabelId: number | null;
   onSelect: (label: TagItem) => void;
   onReorder: (source: FileLabelOrderKey, target: FileLabelOrderKey) => void;
@@ -132,6 +172,7 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
   onLoadMore?: () => void;
 }) {
   const { t } = useI18n();
+  const [enablingId, setEnablingId] = useState<number>();
   const [showAll, setShowAll] = useState(false);
   const [sectionOpen, setSectionOpen] = useState(true);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -161,7 +202,7 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
     const properties: ViewerMenuItem = { key: 'properties', label: t('files.menu.properties'), actionIcon: 'props', onClick: () => onProperties(label) };
     openMenu(event, label.presetKey ? [create, properties] : [
       create,
-      { key: 'rename', label: t('files.menu.rename'), actionIcon: 'rename', onClick: () => onRename(label) },
+      { key: 'rename', label: t('tags.management.rename'), actionIcon: 'rename', onClick: () => onRename(label) },
       properties,
       { type: 'divider', key: 'before-delete' },
       { key: 'delete', label: t('files.menu.delete'), actionIcon: 'delete', danger: true, onClick: () => onDelete(label) },
@@ -220,6 +261,25 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
           <SortableContext items={visibleKeys} strategy={verticalListSortingStrategy}>
             <LabelList ref={listRef}>
               {rows}
+              {showAll && disabledLabels.length > 0 && (
+                <DisabledLabels role="group" aria-label={t('tags.sidebar.disabled')}>
+                  <h3>{t('tags.sidebar.disabled')}</h3>
+                  {disabledLabels.map(label => (
+                    <div className="disabled-label" key={label.id}>
+                      <span className="label-icon"><FileLabelSwatch color={label.color} presetKey={label.presetKey} /></span>
+                      <span className="label-name" title={label.name}>{label.name}</span>
+                      <button type="button" aria-label={t('tags.sidebar.enableNamed', { name: label.name })}
+                        aria-busy={enablingId === label.id} disabled={enablingId !== undefined}
+                        onClick={async () => {
+                          setEnablingId(label.id);
+                          try { await onEnable(label); } finally { setEnablingId(undefined); }
+                        }}>
+                        {t('tags.sidebar.enable')}
+                      </button>
+                    </div>
+                  ))}
+                </DisabledLabels>
+              )}
               {observeMore && <div ref={moreRef} style={{ height: 1 }} aria-hidden="true" />}
             </LabelList>
           </SortableContext>

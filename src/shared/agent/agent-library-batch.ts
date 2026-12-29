@@ -1,3 +1,5 @@
+import { validFileLabelDelta } from './agent-file-labels';
+
 export const AGENT_LIBRARY_BATCH_OPERATIONS = Object.freeze([
   'file.rename', 'file.move', 'file.copy', 'tag.update', 'node.configure',
 ] as const);
@@ -17,6 +19,7 @@ export function hasAgentLibraryBatchScope(
   const input = value as Record<string, unknown>;
   const { minItems, maxItems } = AGENT_LIBRARY_BATCH_LIMITS;
   return Number.isSafeInteger(libraryId) && Number(libraryId) > 0
+    && Object.keys(input).every(key => key === 'libraryId' || key === 'actions')
     && (input.libraryId === undefined || input.libraryId === libraryId)
     && Array.isArray(input.actions) && input.actions.length >= minItems && input.actions.length <= maxItems;
 }
@@ -25,7 +28,11 @@ export function hasAgentLibraryBatchScope(
 export function isAgentLibraryBatchAction(value: unknown): value is AgentLibraryBatchAction {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  return AGENT_LIBRARY_BATCH_OPERATIONS.some(operation => operation === item.operation)
-    && (item.operation !== 'tag.update'
-      || (item.path === undefined && Number.isSafeInteger(item.nodeId) && Number(item.nodeId) > 0));
+  if (!AGENT_LIBRARY_BATCH_OPERATIONS.some(operation => operation === item.operation)) return false;
+  if (item.operation === 'tag.update') {
+    return Object.keys(item).every(key => ['operation', 'nodeId', 'addTagIds', 'removeTagIds'].includes(key))
+      && Number.isSafeInteger(item.nodeId) && Number(item.nodeId) > 0 && validFileLabelDelta(item);
+  }
+  // 文件操作不得吞掉同项中的旧打标参数。
+  return !Object.keys(item).some(key => /tag|dimension|usage/i.test(key));
 }

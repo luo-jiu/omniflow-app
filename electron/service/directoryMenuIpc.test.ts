@@ -326,7 +326,7 @@ describe('native directory context menu', () => {
       getLocale: () => 'en-US',
     });
     const tags = resolveFileLabelPresets(3, [{
-      id: 19, libraryId: 3, name: '小橙子', presetKey: 'orange', color: '#FFA45B', enabled: 1, sortOrder: 1,
+      id: 19, libraryId: 3, usage: 'file_label', name: '小橙子', presetKey: 'orange', color: '#FFA45B', enabled: 1, sortOrder: 1,
     }]);
     const entries = buildQuickFileLabelEntries(tags, tag => tag.id === 19);
     expect(entries[0]).toMatchObject({ name: '红色', nameFromPreset: true });

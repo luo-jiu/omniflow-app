@@ -1,5 +1,7 @@
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import { I18nProvider } from '@/shared/i18n/react';
+import { ApiResponseError } from '@/service/request/api-error';
 import { Toast } from '@douyinfe/semi-ui';
 import { subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { readFileLabelPresets } from '@/features/file-labels/services/file-label-presets';
@@ -7,7 +9,7 @@ import { FILE_LABEL_PRESETS } from '@/shared/file-label-presets';
 import { deleteLibraryTag, queryLibraryTags, readNodeTags, updateLibraryTag, updateNodeTags, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 
-vi.mock('@douyinfe/semi-ui', () => ({ Toast: { warning: vi.fn() } }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/features/file-viewer/session/useViewerAccountScope', () => ({ useViewerAccountScope: () => 'user:12' }));
 vi.mock('@/features/file-labels/services/file-label-presets', () => ({
   readFileLabelPresets: vi.fn(async () => []),
@@ -315,4 +317,136 @@ it('updates shortcut order after the other window reorders the same library', as
     act(() => { window.dispatchEvent(Object.assign(new Event('storage'), { key })); });
     expect(sidebar.labels.map(tag => tag.id)).toEqual([2, 1]);
   } finally { act(() => view?.unmount()); vi.unstubAllGlobals(); }
+});
+
+it('keeps presets, the first page and other restored labels after a retired ID invalidates a batch', async () => {
+  vi.mocked(readFileLabelPresets).mockResolvedValueOnce([{ ...label(42, 1), presetKey: 'red' }]);
+  const read = vi.mocked(queryLibraryTags).mockReset();
+  read.mockImplementation(async ({ ids }) => {
+    if (ids?.includes(77)) throw new ApiResponseError('retired', 400, 'A000001', { reason: 'INVALID_FILE_LABEL' });
+    return { entries: (ids ?? [8]).map(id => label(42, id)), hasMore: false };
+  });
+  vi.mocked(Toast.warning).mockClear();
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() {
+    sidebar = useLibraryFileLabels(42, [77, 99]);
+    return null;
+  }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe />); });
+  try {
+    expect(sidebar.labels.map(tag => tag.id)).toEqual([1, 8, 99]);
+    expect(Toast.warning).toHaveBeenCalledOnce();
+    const custom = label(42, 99);
+    vi.mocked(updateLibraryTag).mockResolvedValueOnce({ ...custom, color: '#457AAA' });
+    await act(async () => { await sidebar.renameLabel(custom, custom.name, '#457AAA'); });
+    expect(updateLibraryTag).toHaveBeenLastCalledWith(42, 99, { color: '#457AAA' });
+    expect(sidebar.labels.find(tag => tag.id === 99)?.color).toBe('#457AAA');
+  } finally {
+    act(() => view.unmount());
+    read.mockReset();
+  }
+});
+
+it('localizes virtual preset names without changing persisted names or custom tags', async () => {
+  vi.mocked(queryLibraryTags).mockResolvedValueOnce({ entries: [{ ...label(42, 15), name: '作者' }], hasMore: false });
+  vi.mocked(readFileLabelPresets).mockResolvedValueOnce([
+    { ...label(42, -1), presetKey: 'red', name: '红色' },
+    { ...label(42, 12), presetKey: 'blue', name: '用户的蓝色' },
+  ]);
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() {
+    sidebar = useLibraryFileLabels(42);
+    return null;
+  }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<I18nProvider locale="en-US"><Probe /></I18nProvider>); });
+  try {
+    expect(sidebar.labels.map(tag => tag.name)).toEqual(['Red', '用户的蓝色', '作者']);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+it('restores disabled presets and paged custom file labels without replacing definitions or bindings', async () => {
+  const preset = { ...label(42, 21), enabled: 0, presetKey: 'red' as const };
+  const custom = { ...label(42, 88), enabled: 0, name: '待整理' };
+  const active = label(42, 22);
+  vi.mocked(readFileLabelPresets).mockResolvedValue([preset]);
+  const read = vi.mocked(queryLibraryTags).mockReset().mockImplementation(async ({ cursor }) => cursor
+    ? { entries: [custom], hasMore: false }
+    : { entries: [preset, active], hasMore: true, nextCursor: 'more' });
+  const update = vi.mocked(updateLibraryTag).mockReset()
+    .mockResolvedValueOnce({ ...preset, enabled: 1 })
+    .mockResolvedValueOnce({ ...custom, enabled: 1 });
+  vi.mocked(updateNodeTags).mockClear();
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() { sidebar = useLibraryFileLabels(42); return null; }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<I18nProvider locale="en-US"><Probe /></I18nProvider>); });
+  try {
+    expect(read.mock.calls[0][0]).toMatchObject({ libraryId: 42, usage: 'file_label' });
+    expect(read.mock.calls[0][0].enabled).toBeUndefined();
+    expect(sidebar.labels).toEqual([active]);
+    expect(sidebar.disabledLabels).toEqual([preset]);
+    await act(async () => { await sidebar.loadMore(); });
+    expect(read.mock.calls[1][0].enabled).toBeUndefined();
+    expect(sidebar.disabledLabels).toEqual([preset, custom]);
+    expect(sidebar.quickLabels).toEqual([active]);
+    await act(async () => { await sidebar.enableLabel(preset); });
+    expect(sidebar.quickLabels.map(tag => tag.id)).toEqual([21, 22]);
+    expect(sidebar.disabledLabels).toEqual([custom]);
+    await act(async () => { await sidebar.enableLabel(custom); });
+    expect(update.mock.calls).toEqual([[42, 21, { enabled: 1 }], [42, 88, { enabled: 1 }]]);
+    expect(sidebar.labels).toEqual([{ ...preset, enabled: 1 }, active, { ...custom, enabled: 1 }]);
+    expect(sidebar.disabledLabels).toEqual([]);
+    expect(sidebar.revision).toBe(2);
+    expect(updateNodeTags).not.toHaveBeenCalled();
+    expect(Toast.success).toHaveBeenLastCalledWith('Enabled “待整理”');
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+it('keeps failed re-enables retryable and ignores receipts after a library switch', async () => {
+  const tag = { ...label(42, 12), enabled: 0, name: '待整理' };
+  const restored = { ...tag, enabled: 1 };
+  let resolve!: (value: TagItem) => void;
+  vi.mocked(readFileLabelPresets).mockResolvedValue([]);
+  vi.mocked(queryLibraryTags).mockReset().mockImplementation(async ({ libraryId }) => ({
+    entries: libraryId === 42 ? [tag, { ...tag, id: 13, deleted: true }] : [label(43, 5)], hasMore: false,
+  }));
+  const update = vi.mocked(updateLibraryTag).mockReset()
+    .mockRejectedValueOnce(new ApiResponseError('permission denied', 403))
+    .mockResolvedValueOnce({ ...restored, presetKey: 'red' })
+    .mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  vi.mocked(Toast.error).mockClear();
+  vi.mocked(Toast.success).mockClear();
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe({ id }: { id: number }) { sidebar = useLibraryFileLabels(id); return null; }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe id={42} />); });
+  try {
+    expect(sidebar.disabledLabels).toEqual([tag]);
+    for (const invalid of [restored, { ...tag, deleted: true }, { ...tag, legacy: true },
+      { ...tag, libraryId: 43 }, { ...tag, usage: 'content' } as never]) {
+      await sidebar.enableLabel(invalid);
+    }
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => { await sidebar.enableLabel(tag); await sidebar.enableLabel(tag); });
+    expect(Toast.error).toHaveBeenCalledTimes(2);
+    expect(Toast.error).toHaveBeenLastCalledWith('无法启用「待整理」');
+    expect(sidebar.disabledLabels).toEqual([tag]);
+    expect(sidebar.labels).toEqual([]);
+    let pending!: Promise<void>;
+    act(() => { pending = sidebar.enableLabel(tag); });
+    await act(async () => { view.update(<Probe id={43} />); });
+    await act(async () => { resolve(restored); await pending; });
+    expect(Toast.success).not.toHaveBeenCalled();
+    expect(sidebar.labels).toEqual([label(43, 5)]);
+    expect(sidebar.disabledLabels).toEqual([]);
+    expect(sidebar.revision).toBe(0);
+  } finally {
+    act(() => view.unmount());
+  }
 });
