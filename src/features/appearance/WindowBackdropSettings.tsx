@@ -51,7 +51,7 @@ const Settings = styled.div`
   }
   .backdrop-options {
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(${BACKDROP_KINDS.length}, minmax(0, 1fr));
     gap: clamp(12px, 2.1cqi, 18px);
     margin-top: 14px;
     padding-inline: 4px;
@@ -83,7 +83,8 @@ const Settings = styled.div`
     border-radius: var(--app-radius-medium);
     box-shadow: inset 0 0 0 1px var(--app-border-strong);
   }
-  .immersive-backdrop-sample[data-default] {
+  .immersive-backdrop-sample[data-default] { background: var(--shell-base); }
+  .immersive-backdrop-sample[data-classic] {
     background: linear-gradient(to right, var(--app-bg-sidebar) 30%, var(--app-workspace-base) 30%);
   }
   .immersive-backdrop-sample[data-image] { background: var(--app-fill-subtle); }
@@ -120,7 +121,7 @@ const Settings = styled.div`
   .backdrop-material .appearance-row { padding: 0; }
   .backdrop-material .appearance-row + .appearance-row { margin-top: 12px; }
   .backdrop-material .backdrop-switch { justify-self: end; }
-  @container appearance-settings (max-width: 615px) {
+  @container appearance-settings (max-width: 700px) {
     .backdrop-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   @container appearance-settings (max-width: 390px) {
@@ -161,6 +162,13 @@ export default function WindowBackdropSettings({ selection, mode, phase, preview
     return () => { request.current = null; };
   }, [selection, phase]);
   const theme = BUILT_IN_COLOR_THEMES.find(item => item.id === selection.colorThemeId);
+  const backgroundStatus = () => {
+    switch (current.kind) {
+      case 'auto': return t(classic ? 'shell.appearance.backdrop.classic' : 'shell.appearance.backdrop.neutral');
+      case 'theme': return theme ? t('shell.appearance.backdrop.linked', { theme: t(theme.nameKey) }) : t('shell.appearance.backdrop.theme');
+      default: return t('shell.appearance.backdrop.pinned', { name: t(`shell.appearance.backdrop.${current.kind}`) });
+    }
+  };
   const update = (patch: Partial<BackdropPreference>) => preview({ ...selection, immersiveBackdrop: { ...current, ...patch } });
   const chooseImage = async (file: File) => {
     const ticket = Symbol();
@@ -214,11 +222,7 @@ export default function WindowBackdropSettings({ selection, mode, phase, preview
       <div>
         <div className="backdrop-heading">
           <span id={id + '-heading'} className="backdrop-title">{t('shell.appearance.backdrop')}</span>
-          <span className="backdrop-current" aria-live="polite">
-            {current.kind === 'auto'
-              ? classic ? t('shell.appearance.backdrop.classic') : theme && t('shell.appearance.backdrop.linked', { theme: t(theme.nameKey) })
-              : t('shell.appearance.backdrop.pinned', { name: t(`shell.appearance.backdrop.${current.kind}`) })}
-          </span>
+          <span className="backdrop-current" aria-live="polite">{backgroundStatus()}</span>
         </div>
         <div className="backdrop-options" role="group" aria-labelledby={id + '-heading'}>
           {BACKDROP_KINDS.map(kind => {
@@ -231,15 +235,16 @@ export default function WindowBackdropSettings({ selection, mode, phase, preview
                   else if (!active) update({ kind });
                 }}>
                 <span className="immersive-backdrop-sample" aria-hidden="true" style={backdropVariables(colors) as CSSProperties}
-                  data-default={(classic && kind === 'auto') || undefined} data-image={kind === 'image' || undefined}>
-                  {kind === 'auto' && <OutlineIcon variant="rounded" name="link" inheritColor />}
+                  data-default={kind === 'auto' || undefined} data-classic={(classic && kind === 'auto') || undefined}
+                  data-image={kind === 'image' || undefined}>
+                  {kind === 'theme' && <OutlineIcon variant="rounded" name="link" inheritColor />}
                   {kind === 'custom' && <OutlineIcon name="tools" inheritColor />}
                   {kind === 'image' && (wallpaper.url
                     ? <img src={wallpaper.url} alt="" draggable={false} />
                     : <OutlineIcon name="file-image" inheritColor />)}
                   {active && <span className="backdrop-check"><OutlineIcon name="check" inheritColor /></span>}
                 </span>
-                {classic && kind === 'auto' ? t('shell.appearance.backdrop.default') : t(`shell.appearance.backdrop.${kind}`)}
+                {t(`shell.appearance.backdrop.${kind}`)}
               </button>
             );
           })}

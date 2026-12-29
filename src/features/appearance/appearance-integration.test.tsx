@@ -95,22 +95,25 @@ describe('appearance owner integration', () => {
     expect(discard.mock.calls).toEqual([[cancelled], [failed], [saved]]);
   });
 
-  it('follows the active palette by default and restores the last saved backdrop after cancellation or an account switch', () => {
+  it('changes UI colors on a neutral default and restores the saved backdrop after cancellation or an account switch', () => {
     const { values, variables } = setup();
     const key = APPEARANCE_STORAGE_PREFIX + 'user:900001';
     const legacy = JSON.stringify({ ...defaultSelection('dark'), colorThemeId: 'omniflow.ocean' });
     values.set(key, legacy);
     act(() => controls.bindAccount('user:900001', 'light'));
     expect(controls.selection.immersiveBackdrop?.kind).toBe('auto');
-    const ocean = resolveBackdrop(normalizeBackdrop(undefined), 'omniflow.ocean', 'dark');
-    expect(view.immersiveBackdrop).toEqual(ocean);
-    expect(variables.get('--shell-sky')).toBe(ocean.sky);
+    const neutral = resolveBackdrop(normalizeBackdrop(undefined), 'omniflow.ocean', 'dark');
+    expect(view.immersiveBackdrop).toEqual(neutral);
+    expect(variables.get('--shell-default-base')).toBe(neutral.base);
+    const oceanAccent = view.colors['accent.default'];
 
     let token!: ReturnType<AppearanceControls['preview']>;
     act(() => { token = controls.preview({ ...controls.selection, colorThemeId: 'omniflow.violet' }); });
-    expect(view.immersiveBackdrop).not.toEqual(ocean);
+    expect(view.colors['accent.default']).not.toBe(oceanAccent);
+    expect(view.immersiveBackdrop).toEqual(neutral);
     act(() => controls.cancel(token));
-    expect(view.immersiveBackdrop).toEqual(ocean);
+    expect(view.colors['accent.default']).toBe(oceanAccent);
+    expect(view.immersiveBackdrop).toEqual(neutral);
     expect(values.get(key)).toBe(legacy);
 
     const custom = normalizeBackdrop({ kind: 'custom', primary: '#47a5db', secondary: '#66baac', intensity: 85 });

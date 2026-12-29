@@ -104,9 +104,13 @@ describe('appearance settings', () => {
   const toggle = () => renderer!.root.findByProps({ role: 'switch', className: 'tab-switch' });
   const changeRange = (valueAsNumber: number) => act(() => slider().props.onChange({ currentTarget: { valueAsNumber } }));
 
-  it('links the immersive backdrop to the palette until a preset is pinned', () => {
+  it('offers a neutral default independently of matching the palette or pinning a preset', () => {
     const { values } = setup();
     const swatch = (name: string) => button(name).findByProps({ className: 'immersive-backdrop-sample' }).props.style;
+    expect(button('默认').props['aria-pressed']).toBe(true);
+    expect(swatch('默认')['--shell-base']).toBe('#ffffff');
+    expect(button('跟随配色').props['aria-pressed']).toBe(false);
+    act(() => button('跟随配色').props.onClick());
     expect(button('跟随配色').props['aria-pressed']).toBe(true);
     expect(swatch('跟随配色')).toEqual(swatch('松雾'));
     act(() => button('海蓝').props.onClick());
@@ -118,9 +122,18 @@ describe('appearance settings', () => {
     expect(button('暮色').props['aria-pressed']).toBe(true);
     expect(values.has(storageKey)).toBe(false);
     act(() => button('取消预览').props.onClick());
-    expect(button('跟随配色').props['aria-pressed']).toBe(true);
+    expect(button('默认').props['aria-pressed']).toBe(true);
     act(() => button('紫罗兰').props.onClick());
     expect(swatch('跟随配色')).toEqual(swatch('暮色'));
+    expect(swatch('默认')['--shell-base']).toBe('#ffffff');
+    act(() => button('跟随配色').props.onClick());
+    act(() => button('保存外观').props.onClick());
+    expect(JSON.parse(values.get(storageKey)!).immersiveBackdrop.kind).toBe('theme');
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(button('默认').props['aria-pressed']).toBe(true);
+    expect(swatch('默认')['--shell-base']).toBe('#191919');
+    act(() => controls.bindAccount(scope, 'light'));
+    expect(button('跟随配色').props['aria-pressed']).toBe(true);
   });
 
   it('keeps custom colors across preset, shell, and account changes without saving on preview', () => {
@@ -141,7 +154,7 @@ describe('appearance settings', () => {
       kind: 'tide', primary: '#0077cc', secondary: '#ac5588', intensity: 33,
     });
     act(() => controls.bindAccount('user:900002', 'dark'));
-    expect(button('Match theme').props['aria-pressed']).toBe(true);
+    expect(button('Default').props['aria-pressed']).toBe(true);
     act(() => controls.bindAccount(scope, 'light'));
     act(() => button('Immersive').props.onClick());
     expect(button('Tide').props['aria-pressed']).toBe(true);

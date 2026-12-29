@@ -1,6 +1,6 @@
 import type { ShellId } from './registry';
 
-export const BACKDROP_KINDS = ['auto', 'dusk', 'pine', 'tide', 'solid', 'custom', 'image'] as const;
+export const BACKDROP_KINDS = ['auto', 'theme', 'dusk', 'pine', 'tide', 'solid', 'custom', 'image'] as const;
 type BackdropKind = typeof BACKDROP_KINDS[number];
 type Preset = 'dusk' | 'pine' | 'tide';
 type Mode = 'light' | 'dark';
@@ -78,6 +78,13 @@ export function backdropVariables(colors: BackdropColors): Record<string, string
   return Object.fromEntries(channels.map(key => [VARIABLES[key], colors[key]]));
 }
 
+// A slight difference between the surface and the floating panel keeps the
+// sidebar and its selected rows distinct even on a plain white background.
+export const defaultBackdrop = {
+  light: { base: '#ffffff', panel: '#e0e0e0', shadow: '#303030' },
+  dark: { base: '#191919', panel: '#333333', shadow: '#000000' },
+} as const;
+
 // Keep dark centres close to neutral. Tune the edge colours here so custom
 // backgrounds retain the full intensity range of the shared gradient.
 const presets: Record<Preset, Record<Mode, BackdropColors>> = {
@@ -137,8 +144,12 @@ function customColors({ primary, secondary, intensity, kind }: BackdropPreferenc
 }
 
 export function resolveBackdrop(preference: BackdropPreference, colorThemeId: string, mode: Mode): BackdropColors {
+  if (preference.kind === 'auto') {
+    const { base, panel, shadow } = defaultBackdrop[mode];
+    return { base, panel, shadow, sky: base, violet: base, rose: base, blue: base };
+  }
   if (preference.kind === 'custom' || preference.kind === 'solid') return customColors(preference, mode);
-  if (preference.kind !== 'auto' && preference.kind !== 'image') return presets[preference.kind][mode];
+  if (preference.kind !== 'theme' && preference.kind !== 'image') return presets[preference.kind][mode];
   switch (colorThemeId) {
     case 'omniflow.ocean': return presets.tide[mode];
     case 'omniflow.violet': return presets.dusk[mode];

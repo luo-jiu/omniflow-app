@@ -35,6 +35,17 @@ function contrast(foreground: string, background: string) {
 }
 
 describe('built-in appearance choices', () => {
+  it.each(['light', 'dark'] as const)('keeps the default background flat across palettes in %s mode', mode => {
+    const fill = mode === 'light' ? '#ffffff' : '#191919';
+    for (const theme of BUILT_IN_COLOR_THEMES) {
+      const colors = resolveBackdrop(normalizeBackdrop(undefined), theme.id, mode);
+      expect(colors).toMatchObject({ base: fill, sky: fill, violet: fill, rose: fill, blue: fill });
+      expect(colors.panel).not.toBe(fill);
+      expect(resolveBackdrop(normalizeBackdrop({ kind: 'auto' }), theme.id, mode)).toEqual(colors);
+      expect(resolveBackdrop(normalizeBackdrop({ kind: 'theme' }), theme.id, mode).sky).not.toBe(fill);
+    }
+  });
+
   it.each(['light', 'dark'] as const)('keeps primary text readable at every immersive gradient stop in %s', mode => {
     const extremes = ['#000000', '#ffffff', '#ff00ff', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff0000'];
     const choices = [

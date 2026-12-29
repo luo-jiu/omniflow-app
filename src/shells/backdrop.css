@@ -9,6 +9,12 @@ body[data-shell],
     var(--shell-base);
 }
 
+/* A missing or pending wallpaper also uses the neutral surface. Keep its
+   theme-dependent image shade separate until the image is available. */
+body[data-shell="omniflow.immersive"][data-window-background="default"] {
+  --shell-backdrop: var(--shell-default-base);
+}
+
 body[data-window-background="image"] {
   --image-shade: color-mix(in srgb, var(--shell-base) var(--window-image-shade), transparent);
   --shell-backdrop:
