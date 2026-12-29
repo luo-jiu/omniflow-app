@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { API_CONFIG } from '@/config/api';
 import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { isThumbnailUnavailable, useImageThumbnails } from '@/features/file-viewer/hooks/use-image-thumbnails';
@@ -12,7 +12,7 @@ interface ArchiveCoverThumbnailOptions {
   reloadToken: number;
   active: boolean;
   retainPreviews?: boolean;
-  cards: readonly { coverNodeId?: number | null }[];
+  cards: readonly { coverNodeId?: number | null; coverUpdatedAt?: string }[];
   orderedCovers?: ReadonlyMap<number, readonly number[]>;
   allowOriginalFallback?: boolean;
   onlyRenderNearby?: boolean;
@@ -86,6 +86,18 @@ export function useArchiveCoverThumbnails({
     orderedCovers?.forEach(covers => covers.forEach(id => ids.add(id)));
     return ids;
   }, [cards, orderedCovers]);
+  // A remote edit may keep the same image ID and arrive without a local content event.
+  const previousCovers = useRef<{ scopeKey: string; versions: Map<number, string> }>();
+  useEffect(() => {
+    const previous = previousCovers.current?.scopeKey === scopeKey ? previousCovers.current.versions : undefined;
+    const versions = new Map<number, string>();
+    for (const { coverNodeId, coverUpdatedAt } of cards) {
+      if (coverNodeId == null || !coverUpdatedAt) continue;
+      versions.set(coverNodeId, coverUpdatedAt);
+      if (previous?.has(coverNodeId) && previous.get(coverNodeId) !== coverUpdatedAt) invalidateThumbnail(coverNodeId);
+    }
+    previousCovers.current = { scopeKey, versions };
+  }, [cards, invalidateThumbnail, scopeKey]);
   useEffect(() => subscribeLibraryFileContentChanged(change => {
     if (change.accountScope === accountScope && change.backendScope === backendScope
       && change.libraryId === libraryId && coverNodeIds.has(change.nodeId)) {

@@ -41,7 +41,9 @@ export function useFileListPreviews({ nodes, viewportRef, libraryId, accountScop
     scopeKey: JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, reloadToken]),
     accountScope, libraryId, nodes: visibleDocuments, active, retainPreviews,
   });
-  const cards = useMemo(() => nodes.filter(isFileListThumbnailSupported).map(node => ({ coverNodeId: node.id })), [nodes]);
+  const cards = useMemo(() => nodes.filter(isFileListThumbnailSupported).map(node => ({
+    coverNodeId: node.id, coverUpdatedAt: node.updatedAt,
+  })), [nodes]);
   const covers = useFileLabelArtworkCovers({
     viewportRef, libraryId, accountScope, folderNodeId, reloadToken, active, retainPreviews,
     cards, nodes, variant: layout === 'grid' ? 'cover' : 'grid',

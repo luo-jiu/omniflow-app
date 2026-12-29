@@ -9,6 +9,39 @@ const child: FileLabelResult = { id: 92, libraryId: 42, parentId: 91, name: '文
 describe('file label browse pages', () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it('rechecks expanded children from the start without losing the loaded range or accepting stale replies', async () => {
+    const pages = createLabelPages(42, 0);
+    const read = () => pages.snapshot().get(labelPageKey(folder.id, ''))!;
+    const second = { ...child, id: 93 };
+    const added = { ...child, id: 94 };
+    let finish!: () => void;
+    vi.mocked(queryFileLabelChildren)
+      .mockResolvedValueOnce({ entries: [child, second], nextCursor: 'old' })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ entries: [] }); }))
+      .mockResolvedValueOnce({ entries: [added], nextCursor: 'new' })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ entries: [added], nextCursor: 'new' })
+      .mockResolvedValueOnce({ entries: [child], nextCursor: 'later' });
+
+    await pages.load(folder.id, '');
+    const rows = read().entries;
+    const old = pages.load(folder.id, '', true);
+    pages.invalidateChildren();
+    expect(queryFileLabelChildren).toHaveBeenCalledTimes(2);
+    const checking = pages.load(folder.id, '');
+    expect(read().entries).toBe(rows);
+    expect(read().loading).toBe(false);
+    await checking;
+    expect(read().error).toBe('offline');
+    expect(read().entries).toBe(rows);
+    await pages.load(folder.id, '');
+    finish();
+    await old;
+    expect(vi.mocked(queryFileLabelChildren).mock.calls.map(call => call[2]))
+      .toEqual([undefined, 'old', undefined, 'new', undefined, 'new']);
+    expect(read()).toMatchObject({ entries: [added, child], cursor: 'later', loading: false });
+  });
+
   it('keeps directory children when a direct tag is removed during pagination', async () => {
     const pages = createLabelPages(42, 8);
     vi.mocked(queryFileLabelResults).mockResolvedValueOnce({ entries: [folder, child], nextCursor: 'next' });

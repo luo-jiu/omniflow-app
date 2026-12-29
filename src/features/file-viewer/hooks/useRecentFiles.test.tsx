@@ -1,7 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryLibraryNodeMetadata } from '@/features/file-labels/services/file-label-results.api';
-import { readRecentFileVisits, recordRecentFileOpen } from '../services/recent-files';
+import { invalidateRecentFileMetadata, readRecentFileVisits, recordRecentFileOpen } from '../services/recent-files';
 import { useRecentFiles } from './useRecentFiles';
 
 vi.mock('@/features/file-labels/services/file-label-results.api', () => ({ queryLibraryNodeMetadata: vi.fn() }));
@@ -38,6 +38,30 @@ afterEach(() => {
 });
 
 describe('recent library files', () => {
+  it('reconciles tree changes without republishing stable visits or showing a loading state', async () => {
+    await recordRecentFileOpen(scope, 12);
+    await recordRecentFileOpen(scope, 13);
+    await show();
+    const rows = model.entries;
+    let finish!: () => void;
+    query.mockImplementationOnce((libraryId, id) => new Promise(resolve => {
+      finish = () => resolve({ id, libraryId, parentId: 99, name: 'original', type: 'file', ext: 'jpg' });
+    }));
+    await act(async () => invalidateRecentFileMetadata(scope, 'reconcile'));
+    expect(model.entries).toBe(rows);
+    expect(model.loading).toBe(false);
+    await act(async () => finish());
+    expect(model.entries).toBe(rows);
+    query.mockResolvedValueOnce({ ...rows[0], name: 'renamed' });
+    await act(async () => invalidateRecentFileMetadata(scope, 'reconcile'));
+    expect(model.entries[0].name).toBe('renamed');
+    expect(model.entries[1]).toBe(rows[1]);
+    query.mockResolvedValueOnce(null);
+    await act(async () => invalidateRecentFileMetadata(scope, 'reconcile'));
+    expect(model.entries).toEqual([rows[1]]);
+    expect(readRecentFileVisits(scope).map(row => row.id)).toEqual([12]);
+  });
+
   it('skips requests for a load superseded in the same turn', async () => {
     await recordRecentFileOpen(scope, 12);
     await show();

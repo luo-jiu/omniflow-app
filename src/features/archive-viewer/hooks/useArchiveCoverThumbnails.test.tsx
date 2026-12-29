@@ -118,6 +118,29 @@ it('can hide offscreen covers, reuse them when scrolling back and ignore old obs
   ]);
 });
 
+it('rereads only the image whose metadata version changed', async () => {
+  fetchGalleryThumbnail.mockReset().mockResolvedValue(new Blob(['preview']));
+  const elements = [101, 102].map(id => ({ dataset: { coverNodeId: String(id) } }));
+  const viewportRef = { current: { querySelectorAll: () => elements } as unknown as HTMLElement };
+  let announce!: IntersectionObserverCallback;
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect() {}
+    constructor(callback: IntersectionObserverCallback) { announce = callback; }
+  });
+  function Grid({ version }: { version: string }) {
+    const cards = [{ coverNodeId: 101, coverUpdatedAt: 'a' }, { coverNodeId: 102, coverUpdatedAt: version }];
+    useArchiveCoverThumbnails({ viewportRef, cards, libraryId: 3, accountScope: 'fixture', folderNodeId: 12, reloadToken: 0, active: true });
+    return null;
+  }
+  await act(async () => { renderer = TestRenderer.create(<Grid version="b" />); });
+  await act(async () => announce(elements.map(target => ({ target, isIntersecting: true })) as unknown as IntersectionObserverEntry[], {} as IntersectionObserver));
+  await act(async () => renderer?.update(<Grid version="b" />));
+  expect(fetchGalleryThumbnail.mock.calls.map(call => call[1])).toEqual([101, 102]);
+  await act(async () => renderer?.update(<Grid version="c" />));
+  expect(fetchGalleryThumbnail.mock.calls.map(call => call[1])).toEqual([101, 102, 102]);
+});
+
 it('retains the last painted label thumbnails across a short switch, then releases them on expiry', async () => {
   fetchGalleryThumbnail.mockReset().mockResolvedValue(new Blob(['preview']));
   const cards = [{ coverNodeId: 101 }];

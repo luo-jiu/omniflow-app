@@ -5,10 +5,12 @@ export interface RecentFileVisit {
   openedAt: number;
 }
 export type RecentFileEntry = FileLabelResult & RecentFileVisit;
+export type RecentMetadataChange = 'reconcile' | 'refresh';
+type RecentChange = 'visits' | RecentMetadataChange;
 
 const STORAGE_PREFIX = 'omniflow.recent-files.v1.';
 const MAX_RECENT_FILES = 50;
-const listeners = new Set<(scope: string, metadataChanged: boolean) => void>();
+const listeners = new Set<(scope: string, change: RecentChange) => void>();
 
 /** Persist identities only. Names, paths and artwork are read with the current library authorization. */
 export function readRecentFileVisits(scope: string): RecentFileVisit[] {
@@ -33,7 +35,7 @@ async function changeVisits(scope: string, update: (visits: RecentFileVisit[]) =
     if (previous === next) return;
     if (next.length) localStorage.setItem(key, JSON.stringify(next));
     else localStorage.removeItem(key);
-    listeners.forEach(notify => notify(scope, false));
+    listeners.forEach(notify => notify(scope, 'visits'));
   });
 }
 
@@ -53,14 +55,14 @@ export function removeRecentFileVisits(scope: string, removed: readonly RecentFi
   });
 }
 
-export function invalidateRecentFileMetadata(scope: string) {
-  listeners.forEach(notify => notify(scope, true));
+export function invalidateRecentFileMetadata(scope: string, change: RecentMetadataChange = 'refresh') {
+  listeners.forEach(notify => notify(scope, change));
 }
 
-export function subscribeRecentFileVisits(scope: string, notify: (metadataChanged: boolean) => void) {
-  const onLocal = (changed: string, metadataChanged: boolean) => { if (changed === scope) notify(metadataChanged); };
+export function subscribeRecentFileVisits(scope: string, notify: (change: RecentChange) => void) {
+  const onLocal = (changed: string, change: RecentChange) => { if (changed === scope) notify(change); };
   const onStorage = (event: StorageEvent) => {
-    if (event.storageArea === localStorage && (event.key === STORAGE_PREFIX + scope || event.key === null)) notify(false);
+    if (event.storageArea === localStorage && (event.key === STORAGE_PREFIX + scope || event.key === null)) notify('visits');
   };
   listeners.add(onLocal);
   window.addEventListener('storage', onStorage);

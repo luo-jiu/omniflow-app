@@ -5,6 +5,7 @@ export interface LabelPage {
   keyword: string;
   entries: FileLabelResult[];
   loading: boolean;
+  stale?: boolean;
   cursor?: string;
   request?: symbol;
   error?: string;
@@ -25,10 +26,24 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
     for (const listener of listeners) listener();
   }
 
+  // A tree revision can affect children even when the parent metadata is unchanged.
+  // Keep the visible rows and let expanded branches re-read on demand.
+  function invalidateChildren() {
+    if (!pages.size) return;
+    const next = new Map(pages);
+    for (const [key, page] of pages) {
+      if (page.parentId === null) continue;
+      if (page.loading && !page.entries.length) next.delete(key);
+      else next.set(key, { ...page, stale: true, loading: false, request: undefined, error: undefined });
+    }
+    pages = next;
+    for (const listener of listeners) listener();
+  }
+
   async function load(parentId: number | null, keyword: string, more = false) {
     const key = labelPageKey(parentId, keyword);
     const previous = pages.get(key);
-    if (previous && (previous.loading || (!previous.error && !(more && previous.cursor)))) return;
+    if (previous && (previous.request || (!previous.stale && !previous.error && !(more && previous.cursor)))) return;
     // Keep unfiltered directory pages for Back, but only the latest search per directory.
     if (keyword) {
       for (const [oldKey, old] of pages) {
@@ -38,14 +53,18 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
         }
       }
     }
-    const pending: LabelPage = { parentId, keyword, entries: previous?.entries ?? [], cursor: previous?.cursor, loading: true, request: Symbol() };
+    const replacing = previous?.stale;
+    const pending: LabelPage = {
+      parentId, keyword, entries: previous?.entries ?? [], cursor: previous?.cursor,
+      loading: !replacing, request: Symbol(),
+    };
     publish(key, pending);
-    const entries = new Map(pending.entries.map(entry => [entry.id, entry]));
-    let cursor = pending.cursor;
+    const entries = new Map((replacing ? [] : pending.entries).map(entry => [entry.id, entry]));
+    let cursor = replacing ? undefined : pending.cursor;
     try {
       // Keep the page loading until its previous length is available, so scroll restoration
       // runs only after enough rows exist. Hidden branches are still read on demand.
-      const restoreLength = restoreLengths?.get(key) ?? 0;
+      const restoreLength = Math.max(restoreLengths?.get(key) ?? 0, replacing ? pending.entries.length : 0);
       for (;;) {
         const page = parentId !== null
           ? await queryFileLabelChildren(libraryId, parentId, cursor, keyword)
@@ -61,7 +80,8 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
     } catch (error) {
       const current = pages.get(key);
       if (current && current.request === pending.request) {
-        publish(key, { ...current, entries: [...entries.values()], cursor, loading: false, request: undefined, error: error instanceof Error ? error.message : '读取节点失败' });
+        const retained = replacing ? { stale: true } : { entries: [...entries.values()], cursor };
+        publish(key, { ...current, ...retained, loading: false, request: undefined, error: error instanceof Error ? error.message : '读取节点失败' });
       }
     }
   }
@@ -82,6 +102,7 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
 
   return {
     revision,
+    invalidateChildren,
     removeLabel,
     snapshot: () => pages,
     subscribe(listener: () => void) {

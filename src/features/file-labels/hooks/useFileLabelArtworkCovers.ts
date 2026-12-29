@@ -11,7 +11,7 @@ interface FileLabelArtworkOptions {
   active: boolean;
   retainPreviews: boolean;
   nodes?: readonly FileLabelResult[];
-  cards: readonly { coverNodeId?: number | null }[];
+  cards: readonly { coverNodeId?: number | null; coverUpdatedAt?: string }[];
   variant: 'grid' | 'cover';
 }
 

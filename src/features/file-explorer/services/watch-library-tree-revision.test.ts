@@ -101,7 +101,7 @@ it('rechecks open previews after external moves and retries independently of the
   await vi.advanceTimersByTimeAsync(10000);
   await vi.advanceTimersByTimeAsync(5000);
   expect(refreshTree).toHaveBeenCalledTimes(2);
-  expect(refreshOpenPreviews).toHaveBeenCalledTimes(3);
+  expect(refreshOpenPreviews.mock.calls.map(call => call[1])).toEqual(['1', '2', '2']);
   hostDocument.hidden = true;
   await vi.advanceTimersByTimeAsync(10000);
   readRevision.mockResolvedValue({ ...versions, treeRevision: '3' });

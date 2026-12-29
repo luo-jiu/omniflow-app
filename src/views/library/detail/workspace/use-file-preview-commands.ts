@@ -16,10 +16,15 @@ export function useOpenViewerRefresh(
   tabs: FileViewerTab[], accountScope: string | null, scopeKey: string, libraryId: number, backendScope: string,
 ) {
   const previewTabs = React.useRef(tabs);
+  const recentCheck = React.useRef<{ scopeKey: string; treeRevision: string }>();
   previewTabs.current = tabs;
-  return React.useCallback(async (isCurrent: () => boolean) => {
+  return React.useCallback(async (isCurrent: () => boolean, treeRevision: string) => {
     if (!accountScope || !isCurrent()) return false;
-    invalidateRecentFileMetadata(scopeKey);
+    // A failed open-tab check retries independently of recent files.
+    if (recentCheck.current?.scopeKey !== scopeKey || recentCheck.current.treeRevision !== treeRevision) {
+      recentCheck.current = { scopeKey, treeRevision };
+      invalidateRecentFileMetadata(scopeKey, 'reconcile');
+    }
     return reconcileOpenViewerNodes({ accountScope, backendScope, libraryId },
       () => previewTabs.current, () => isCurrent() && API_CONFIG.BASE_URL === backendScope);
   }, [backendScope, accountScope, scopeKey, libraryId]);

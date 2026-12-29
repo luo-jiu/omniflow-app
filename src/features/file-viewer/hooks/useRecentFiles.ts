@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { queryLibraryNodeMetadata, type FileLabelResult } from '@/features/file-labels/services/file-label-results.api';
+import { queryLibraryNodeMetadata } from '@/features/file-labels/services/file-label-results.api';
 import { libraryWindowScope } from '@/service/library-window-changes';
 import {
   invalidateRecentFileMetadata, readRecentFileVisits, removeRecentFileVisits,
-  subscribeRecentFileVisits, type RecentFileEntry, type RecentFileVisit,
+  subscribeRecentFileVisits, type RecentFileEntry, type RecentFileVisit, type RecentMetadataChange,
 } from '../services/recent-files';
 
 interface RecentPage {
@@ -19,10 +19,11 @@ function readError(error: unknown) {
   return error instanceof Error && error.message ? error.message : '读取最近打开的项目失败';
 }
 
-export function useRecentFiles(accountScope: string | null, backendScope: string, libraryId: number, active = true, onInvalidate?: () => void) {
+export function useRecentFiles(accountScope: string | null, backendScope: string, libraryId: number, active = true,
+  onInvalidate?: (change: RecentMetadataChange) => void) {
   const scope = libraryWindowScope(accountScope, backendScope, libraryId);
   const metadata = useMemo(() => scope ? {
-    cache: new Map<number, { node: FileLabelResult; fresh: boolean }>(),
+    cache: new Map<number, { entry: RecentFileEntry; fresh: boolean }>(),
     inFlight: new Set<Promise<void>>(),
   } : null, [scope]);
   const [page, setPage] = useState<RecentPage | null>(null);
@@ -43,18 +44,27 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
       try {
         const visits = readRecentFileVisits(key);
         const missing = visits.filter(row => !cache.get(row.id)?.fresh);
+        const loadingNewRows = missing.some(row => !cache.has(row.id));
         const ids = new Set(visits.map(row => row.id));
         for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
         const absent: RecentFileVisit[] = [];
         let error: string | null = null;
         const show = (loading: boolean) => {
           const entries = visits.flatMap(({ id, openedAt }) => {
-            const node = cache.get(id)?.node;
-            return node ? [{ ...node, openedAt }] : [];
+            const cached = cache.get(id);
+            if (!cached) return [];
+            if (cached.entry.openedAt !== openedAt) cached.entry = { ...cached.entry, openedAt };
+            return [cached.entry];
           });
-          setPage({ scope: key, entries, loading, error });
+          const message = error;
+          setPage(previous => {
+            const unchanged = previous?.scope === key && previous.entries.length === entries.length
+              && entries.every((entry, index) => entry === previous.entries[index]);
+            if (unchanged && previous.loading === loading && previous.error === message) return previous;
+            return { scope: key, entries: unchanged ? previous.entries : entries, loading, error: message };
+          });
         };
-        show(missing.length > 0);
+        show(loadingNewRows);
         if (!missing.length) return;
 
         // Let same-turn invalidations and StrictMode effect replay retire this load before issuing IPC.
@@ -65,8 +75,16 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
           try {
             const node = await queryLibraryNodeMetadata(libraryId, row.id);
             if (generation !== ticket) return;
-            if (node) cache.set(row.id, { node, fresh: true });
-            else {
+            if (node) {
+              const entry = { ...node, openedAt: row.openedAt };
+              const cached = cache.get(row.id);
+              // The API normalizes fields and ordered cover IDs. Keep unchanged rows by reference.
+              if (cached && JSON.stringify(cached.entry) === JSON.stringify(entry)) {
+                cached.fresh = true;
+                return;
+              }
+              cache.set(row.id, { entry, fresh: true });
+            } else {
               cache.delete(row.id);
               absent.push(row);
             }
@@ -75,10 +93,10 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
             error = readError(reason);
           }
           // Publish in visit order at most once per frame, even when many requests settle together.
-          if (typeof requestAnimationFrame === 'undefined') show(true);
+          if (typeof requestAnimationFrame === 'undefined') show(loadingNewRows);
           else if (frame === undefined) frame = requestAnimationFrame(() => {
             frame = undefined;
-            if (generation === ticket) show(true);
+            if (generation === ticket) show(loadingNewRows);
           });
         };
         // A slow item occupies one slot only. Outstanding reads still count against the limit on refresh.
@@ -104,11 +122,11 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
         }));
       }
     }
-    const unsubscribe = subscribeRecentFileVisits(scope, metadataChanged => {
-      if (metadataChanged) {
+    const unsubscribe = subscribeRecentFileVisits(scope, change => {
+      if (change !== 'visits') {
         // Keep known rows visible until a fresh read confirms a change or removal.
         for (const item of cache.values()) item.fresh = false;
-        onInvalidate?.();
+        onInvalidate?.(change);
       }
       void load(scope);
     });

@@ -8,6 +8,7 @@ import { useFileResultTree, type NodeRow } from '@/features/file-labels/hooks/us
 import { createLabelPages } from '@/features/file-labels/services/file-label-pages';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { useRecentFiles } from '@/features/file-viewer/hooks/useRecentFiles';
+import type { RecentMetadataChange } from '@/features/file-viewer/services/recent-files';
 import { isMediaDirectoryType } from '@/shared/file-viewer-types';
 import { useI18n } from '@/shared/i18n/react';
 import { recentFilesViewKey, useRecentFilesLayout } from './recent-files-layout';
@@ -36,11 +37,15 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, retain
   const { mode, changeView, gridSize } = useRecentFilesLayout(storageKey);
   const isGrid = mode === 'grid';
   useFileLabelGridZoom(active && isGrid, gridSize.changeSize);
-  const [revision, invalidate] = useReducer((value: number) => value + 1, 0);
+  const [revision, reloadPreviews] = useReducer((value: number) => value + 1, 0);
+  const pages = useMemo(() => createLabelPages(libraryId, 0), [libraryId]);
+  const invalidate = useCallback((change: RecentMetadataChange) => {
+    pages.invalidateChildren();
+    if (change === 'refresh') reloadPreviews();
+  }, [pages]);
   const { entries, loading, error, remove, refresh } = useRecentFiles(accountScope, backendScope, libraryId, active, invalidate);
   const initialLoading = loading && entries.length === 0 && !error;
   const visits = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
-  const pages = useMemo(() => createLabelPages(libraryId, 0, revision), [libraryId, revision]);
   const viewport = useRef<HTMLDivElement | null>(null);
   const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
   const setViewport = useCallback((element: HTMLDivElement | null) => {

@@ -195,7 +195,7 @@ function PageFooter({ end, tree, visible }: { end: PageEnd; tree: FileResultsPro
   const layoutWindow = useViewerLayoutWindow();
   const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (visible && !page) void pages.load(parentId, keyword);
+    if (visible && (!page || (page.stale && !page.error))) void pages.load(parentId, keyword);
   }, [visible, page, pages, parentId, keyword]);
   useEffect(() => {
     const button = buttonRef.current;

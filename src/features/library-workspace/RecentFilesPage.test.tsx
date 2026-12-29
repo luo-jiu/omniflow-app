@@ -174,6 +174,34 @@ it.each(['grid', 'list'] as const)('keeps the %s selection for context actions a
   expect(JSON.stringify(view.toJSON(), (key, value) => key === 'props' ? undefined : value)).not.toContain('/测试/');
 });
 
+it('retains previews and expanded rows while checking the tree, and reloads previews on manual refresh', async () => {
+  mockPreferences('list');
+  const folder = { ...entry, builtInType: undefined };
+  const child: FileLabelResult = { id: 7, libraryId: 3, parentId: folder.id, type: 'dir', name: '已有目录' };
+  const added = { ...child, id: 8, name: '新目录' };
+  vi.mocked(useRecentFiles).mockReturnValue({ entries: [folder], loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  let finish!: () => void;
+  vi.mocked(queryFileLabelChildren)
+    .mockResolvedValueOnce({ entries: [child] })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ entries: [child, added] }); }))
+    .mockResolvedValueOnce({ entries: [child, added] });
+  act(() => { view = TestRenderer.create(<RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />); });
+  const change = vi.mocked(useRecentFiles).mock.lastCall![4]!;
+  const revision = () => vi.mocked(useArchiveCoverThumbnails).mock.lastCall![0].reloadToken;
+  const row = (key: string) => view.root.find(item => item.type === 'li' && item.props['data-result-key'] === key);
+  await act(async () => row('12').findByProps({ className: 'file-label-disclosure' }).props.onClick({ detail: 1 }));
+  const original = row('12/7');
+  await act(async () => change('reconcile'));
+  expect(row('12/7')).toBe(original);
+  expect(view.root.findAllByProps({ role: 'status' })).toHaveLength(0);
+  await act(async () => finish());
+  expect(row('12/7')).toBe(original);
+  expect(row('12/8').props['aria-level']).toBe(2);
+  expect(revision()).toBe(0);
+  await act(async () => change('refresh'));
+  expect(revision()).toBe(1);
+});
+
 it('expands folders and archives in the recent tree without treating children as visits', async () => {
   mockPreferences('list');
   const folder: RecentFileEntry = { ...entry, id: 9, name: '目录', builtInType: undefined };

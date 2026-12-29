@@ -12,7 +12,7 @@ export function watchLibraryTreeRevision({
   readRevision: () => Promise<LibraryTreeRevision>;
   refreshTree: (isCurrent: () => boolean) => Promise<boolean>;
   refreshLabels: () => Promise<void>;
-  refreshOpenPreviews?: (isCurrent: () => boolean) => Promise<boolean>;
+  refreshOpenPreviews?: (isCurrent: () => boolean, treeRevision: string) => Promise<boolean>;
   auxiliaryWindows?: readonly Window[];
 }): () => void {
   let stopped = false;
@@ -42,7 +42,7 @@ export function watchLibraryTreeRevision({
         labelRevision !== revision.labelRevision && refreshLabels().then(() => {
           if (isCurrent()) labelRevision = revision.labelRevision;
         }),
-        refreshOpenPreviews && previewRevision !== revision.treeRevision && refreshOpenPreviews(isCurrent).then(applied => {
+        refreshOpenPreviews && previewRevision !== revision.treeRevision && refreshOpenPreviews(isCurrent, revision.treeRevision).then(applied => {
           if (applied && isCurrent()) previewRevision = revision.treeRevision;
         }),
       ]);

@@ -44,7 +44,7 @@ interface Props {
   onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
   fileLabelScope?: string;
   onRefreshFileLabels?: () => Promise<void>;
-  onRefreshOpenPreviews?: (isCurrent: () => boolean) => Promise<boolean>;
+  onRefreshOpenPreviews?: (isCurrent: () => boolean, treeRevision: string) => Promise<boolean>;
   auxiliaryWindows?: readonly Window[];
   quickFileLabels?: readonly TagItem[];
   onToggleQuickFileLabel?: (request: { nodeIds: readonly number[]; label: TagItem }) => Promise<void>;
