@@ -8,6 +8,8 @@ export interface ActivityAnchor {
   index?: number;
   page?: number;
   totalPages?: number;
+  /** Automatic comic progress only, as a fraction of the displayed image height. */
+  offsetRatio?: number;
   line?: number;
   label?: string;
   cell?: string;

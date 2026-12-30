@@ -150,7 +150,9 @@ it('keeps work facts while updating personal progress after return, correction a
     expect(card().findByType(ArchiveActivity).props.facts).toBe('6/6 轨 · 54 分钟');
     await invoke('activity-completion');
     await publish({ ...row, trialSeconds: 11 });
-    expect(status().primary).toBe('试听过');
+    expect(status().primary).toBe('听过');
+    await publish({ ...row, trialSeconds: 11, anchor: { kind: 'audio', index: 2, seconds: 83 } });
+    expect(status().primary).toBe('第 2 轨 · 01:23');
     await invoke('activity-clear');
     await vi.waitFor(() => expect(controlActivity.mock.calls).toEqual([
       [42, 'complete', 71], [42, 'uncomplete', 71], [42, 'clear', 71],

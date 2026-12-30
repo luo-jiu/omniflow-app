@@ -20,7 +20,7 @@ export function formatArchiveActivity(summary: ActivitySummary | undefined, kind
   // ASMR includes verified queue progress in the facts line alongside the
   // duration. Keep only the date here so the counts do not appear twice.
   if (!list && kind === 'audio' && summary?.totalItems && summary.totalItems > 1
-    && (activity.status === 'completed' || activity.status === 'resume' || activity.status === 'trial')) {
+    && (activity.status === 'completed' || activity.status === 'resume')) {
     return { ...activity, secondary: activityDate(summary.lastUsedAt, locale) };
   }
   if (!summary) return activity;
@@ -58,8 +58,7 @@ export function asmrWorkDetails({ trackCount, durationSeconds }: { trackCount?: 
   if (count && Number.isSafeInteger(count) && count > 0) {
     if (count > 1 && summary?.totalItems === count && summary.completed && summary.completedItems === count) {
       details.push(t('activity.completedTracks', { completedItems: count, totalItems: count }));
-    } else if (count > 1 && summary?.totalItems === count && summary.touched && summary.touched <= count
-      && (summary.anchor || (summary.trialSeconds ?? 0) >= 3)) {
+    } else if (count > 1 && summary?.totalItems === count && summary.touched && summary.touched <= count && summary.anchor) {
       details.push(t('activity.tracks', { touched: summary.touched, totalItems: count }));
     } else {
       details.push(t('activity-cards.tracks', { count }));

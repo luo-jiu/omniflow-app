@@ -1,20 +1,20 @@
-import type { ActivitySummary } from '../types';
+import type { ActivityProgress, ActivitySummary } from '../types';
 import { activityScope, queryActivity, validId } from './activity.api';
 
 const capacity = 2048;
 export const freshness = 30_000;
-const cache = new Map<string, { expiry: number; value: Promise<ActivitySummary | undefined> }>();
+const cache = new Map<string, { expiry: number; pending: boolean; value: Promise<ActivitySummary | undefined> }>();
 type Pending = { id: number; resolve: (summary?: ActivitySummary) => void };
 const batches = new Map<string, Pending[]>();
 
 // A single tick can include many cards, tracks and split panes. Share in-flight
 // reads as well as final values, and never republish stale completions after clear.
-export function read(scope: string, libraryId: number, id: number, parentWorkId?: number) {
+export function read(scope: string, libraryId: number, id: number, parentWorkId?: number, fresh = false) {
   if (!scope || !validId(id)) return Promise.resolve(undefined);
   const batchKey = scope + '/' + (parentWorkId ?? '');
   const key = batchKey + '/' + id;
   const entry = cache.get(key);
-  if (entry && entry.expiry > Date.now()) return entry.value;
+  if (entry && entry.expiry > Date.now() && (!fresh || entry.pending)) return entry.value;
   const value: Promise<ActivitySummary | undefined> = new Promise<ActivitySummary | undefined>(resolve => {
     const queue = batches.get(batchKey);
     if (queue) {
@@ -34,11 +34,13 @@ export function read(scope: string, libraryId: number, id: number, parentWorkId?
       }
     });
   }).then(row => {
-    if (cache.get(key)?.value !== value) return;
+    const current = cache.get(key);
+    if (current?.value !== value) return;
+    current.pending = false;
     if (!row) cache.delete(key);
     return row;
   });
-  cache.set(key, { expiry: Date.now() + freshness, value });
+  cache.set(key, { expiry: Date.now() + freshness, pending: true, value });
   if (cache.size > capacity) cache.delete(cache.keys().next().value!);
   return value;
 }
@@ -59,12 +61,37 @@ export function expireActivityPage(scope: string) {
   }
 }
 
-export async function loadActivitySummary(libraryId: number, workId: number, parentWorkId?: number) {
+// A close followed by an immediate reopen can otherwise race the last write.
+// Chapter ancestors are known only when the server acknowledges the event.
+const writes = new Set<{ scope: string; workId: number; comic: boolean; done: Promise<void> }>();
+
+export function trackActivityWrite(progress: ActivityProgress, done: Promise<void>) {
+  const entry = { scope: activityScope(progress.libraryId), workId: progress.workId, comic: progress.anchor.kind === 'comic', done };
+  writes.add(entry);
+  return done.finally(() => { writes.delete(entry); });
+}
+
+export async function loadActivitySummary(libraryId: number, workId: number, parentWorkId?: number, fresh = false) {
   const scope = activityScope(libraryId);
-  const row = await read(scope, libraryId, workId, parentWorkId);
+  if (fresh && writes.size) {
+    const pending = [...writes].filter(w => w.scope === scope && (w.workId === (parentWorkId ?? workId) || w.comic));
+    if (pending.length) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled(pending.map(w => w.done)),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 450); }),
+      ]);
+      clearTimeout(timer);
+      if (scope !== activityScope(libraryId)) return;
+    }
+  }
+  const row = await read(scope, libraryId, workId, parentWorkId, fresh);
   return scope === activityScope(libraryId) ? row : undefined;
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener?.('omniflow:auth-session-cleared', () => cache.clear());
+  window.addEventListener?.('omniflow:auth-session-cleared', () => {
+    cache.clear();
+    writes.clear();
+  });
 }

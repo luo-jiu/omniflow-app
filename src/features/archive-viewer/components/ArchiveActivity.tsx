@@ -8,16 +8,18 @@ function statusIcon(status: ArchiveSummary['status'], kind: ActivityKind): Outli
   if (status === 'completed') return 'check';
   if (kind === 'image') return 'file-image';
   if (kind === 'comic') return 'book';
-  return kind === 'audio' && status === 'trial' ? 'headphones' : 'play';
+  return kind === 'audio' ? 'headphones' : 'play';
 }
 
 export function ArchiveActivity({ activity, kind, detail, facts }: {
   activity: ArchiveSummary; kind: ActivityKind; detail?: ReactNode; facts?: string;
 }) {
+  const icon = statusIcon(activity.status, kind);
   return <>
     <span className="card-activity" data-status={activity.status} title={activity.primary || undefined}>
       {activity.primary && <>
-        <OutlineIcon name={statusIcon(activity.status, kind)} inheritColor />
+        {icon === 'play' ? <OutlineIcon variant="rounded" name="play" inheritColor />
+          : <OutlineIcon name={icon} inheritColor />}
         {activity.source && <span className="card-source">{activity.source}</span>}
         <span className="card-position">{activity.position ?? activity.primary}</span>
       </>}

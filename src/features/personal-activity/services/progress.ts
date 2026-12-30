@@ -2,7 +2,7 @@ import { ApiResponseError } from '@/service/request/api-error';
 import type { ActivityProgress, ActivityTarget } from '../types';
 import { activityRequest, activityScope, validId, type ActivityParents } from './activity.api';
 import { changedActivity, refreshActivityParents } from './activity-store';
-import { freshness, invalidate, loadActivitySummary } from './activity-cache';
+import { freshness, invalidate, loadActivitySummary, trackActivityWrite } from './activity-cache';
 import { subscribeActivity } from './changes';
 
 type Baseline = { version: string; generation: number; clearVersion: number; enabled: boolean };
@@ -89,7 +89,7 @@ function refreshBaseline(session: Session, target: ActivityTarget, previous: Bas
 const outbox = new Map<string, Pending>();
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-async function deliver(pending: Pending) {
+async function deliver(pending: Pending): Promise<void> {
   const { scope, event } = pending;
   if (scope !== activityScope(event.libraryId)) return;
   try {
@@ -99,6 +99,14 @@ async function deliver(pending: Pending) {
     changedActivity(scope, event.workId);
     refreshActivityParents(scope, receipt);
   } catch (error) {
+    // Strict older servers know comic pages but reject the new optional offset.
+    // Keep identity, timestamp, dwell evidence and clear epochs intact.
+    if (error instanceof ApiResponseError && error.status === 400 && event.anchor.kind === 'comic'
+      && event.anchor.offsetRatio !== undefined && event.anchor.offsetRatio >= 0 && event.anchor.offsetRatio <= 1) {
+      const anchor = { ...event.anchor };
+      delete anchor.offsetRatio;
+      return deliver({ ...pending, event: { ...event, anchor } });
+    }
     if (error instanceof ApiResponseError && error.status === 409) {
       const session = sessions.get(sessionKey(event, event.sessionId));
       const current = await session?.baseline;
@@ -154,7 +162,11 @@ export async function prepareReadingActivity(target: ActivityTarget, sessionId: 
   return current?.baseline.enabled ? 'ready' as const : 'blocked' as const;
 }
 
-export async function reportActivity(progress: ActivityProgress) {
+export function reportActivity(progress: ActivityProgress) {
+  return trackActivityWrite(progress, submitActivity(progress));
+}
+
+async function submitActivity(progress: ActivityProgress) {
   const { sessionId } = progress;
   const occurredAt = new Date().toISOString();
   prepareActivity(progress, sessionId);

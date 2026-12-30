@@ -57,6 +57,69 @@ it('coalesces 1,000 IDs into bounded pages, reuses pending calls and isolates wo
   expect(payloads('query')).toHaveLength(13);
 });
 
+it('checks a reopened work once, reuses its in-flight read and leaves other cards cached', async () => {
+  await Promise.all([loadActivitySummary(71, 1), loadActivitySummary(71, 2)]);
+  const reopen = () => loadActivitySummary(71, 1, undefined, true);
+  request.mockResolvedValueOnce(page([1], 8));
+  const [a, b] = await Promise.all([reopen(), reopen()]);
+  expect([a?.generation, b?.generation]).toEqual([8, 8]);
+  expect((await loadActivitySummary(71, 2))?.generation).toBe(2);
+  expect(payloads('query').map(q => q.workIds)).toEqual([[1, 2], [1]]);
+});
+
+it('waits for the last checkpoint before reopening a chapter through its collection', async () => {
+  const target = { ...progress, coverage: undefined, dwellMs: 2000,
+    anchor: { kind: 'comic' as const, page: 3, offsetRatio: 0.4 }, sessionId: 'last-page' };
+  await prepareReadingActivity(target, target.sessionId);
+  let finish!: () => void;
+  request.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ data: { summary: { workId: 10 }, parentWorkIds: [90] } });
+  }));
+  const write = reportActivity(target);
+  const reopened = loadActivitySummary(71, 90, undefined, true);
+  await vi.waitFor(() => expect(payloads('event')).toHaveLength(1));
+  expect(payloads('query')).toHaveLength(1);
+  expect(payloads('event')[0].anchor).toEqual(target.anchor);
+  request.mockResolvedValueOnce(page([90], 9));
+  finish();
+  await write;
+  expect((await reopened)?.generation).toBe(9);
+});
+
+it('falls back once to the same comic page on older servers without changing the evidence', async () => {
+  const checkpoint: ActivityProgress = {
+    libraryId: 71, workId: 10, itemId: 11, sessionId: 'old-server', navigated: true, dwellMs: 300,
+    anchor: { kind: 'comic', page: 3, totalPages: 8, offsetRatio: 0.6 },
+  };
+  await prepareReadingActivity(checkpoint, checkpoint.sessionId);
+  request.mockRejectedValueOnce(new ApiResponseError('unsupported', 400));
+  await reportActivity(checkpoint);
+  const events = payloads('event');
+  expect(events).toHaveLength(2);
+  expect(events[0].anchor.offsetRatio).toBe(0.6);
+  expect(events[1]).toEqual({ ...events[0], anchor: { kind: 'comic', page: 3, totalPages: 8 } });
+  expect(checkpoint.anchor.offsetRatio).toBe(0.6);
+  request.mockRejectedValueOnce(new ApiResponseError('unsupported', 400))
+    .mockRejectedValueOnce(new ApiResponseError('invalid', 400));
+  await expect(reportActivity(checkpoint)).rejects.toMatchObject({ status: 400 });
+  expect(payloads('event')).toHaveLength(4);
+});
+
+it('does not block reopening forever on an unresponsive checkpoint', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await prepareReadingActivity(progress, 'slow');
+  let finish!: () => void;
+  request.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ data: { summary: { workId: 10 } } });
+  }));
+  const write = reportActivity({ ...progress, sessionId: 'slow' });
+  const reopened = loadActivitySummary(71, 11, 10, true);
+  await vi.advanceTimersByTimeAsync(500);
+  expect((await reopened)?.workId).toBe(11);
+  finish();
+  await write;
+});
+
 it('ignores stale or misdirected responses and lets the next visible page recover', async () => {
   let resolve!: (data: unknown) => void;
   request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));

@@ -35,9 +35,13 @@ export function activityDate(iso: string | undefined, locale: AppLocale) {
 type FormattedActivity = {
   primary: string;
   secondary: string;
-  status: 'resume' | 'trial' | 'completed' | 'used' | 'none';
+  status: 'resume' | 'completed' | 'used' | 'none';
 };
 const none: FormattedActivity = { primary: '', secondary: '', status: 'none' };
+
+function usedLabel(kind: ActivityKind, t: Translate) {
+  return t(kind === 'audio' ? 'activity.heard' : kind === 'video' ? 'activity.seen' : 'activity.viewed');
+}
 
 export function formatActivity(summary: ActivitySummary | undefined, kind: ActivityKind, t: Translate, locale: AppLocale): FormattedActivity {
   if (!summary) return none;
@@ -67,12 +71,10 @@ export function formatActivity(summary: ActivitySummary | undefined, kind: Activ
         detail = t(audio ? 'activity.completedTracks' : 'activity.completedEpisodes', { completedItems, totalItems });
       }
     }
-  } else if (media && trialSeconds && trialSeconds >= 3) {
-    status = 'trial';
-    primary = t(audio ? 'activity.sampled' : 'activity.previewed', { count: Math.floor(trialSeconds) });
-  } else if (touched || summary.lastUsedAt || plays) {
+  } else if (touched || summary.lastUsedAt || plays || (media && (trialSeconds ?? 0) >= 3)) {
+    // Legacy summaries may only give elapsed playback, never a seek target.
     status = 'used';
-    primary = counts || t(audio ? 'activity.heard' : 'activity.viewed');
+    primary = counts || usedLabel(kind, t);
     detail = '';
   } else return none;
   return { primary, status, secondary: [activityDate(summary.lastUsedAt, locale), detail].filter(Boolean).join(' · ') };
@@ -81,9 +83,5 @@ export function formatActivity(summary: ActivitySummary | undefined, kind: Activ
 /** Dedicated media lists reserve one short cell for a location or a verified state. */
 export function formatMediaProgress(summary: ActivitySummary | undefined, kind: ActivityKind, t: Translate, locale: AppLocale): FormattedActivity {
   const { status, primary } = formatActivity(summary, kind, t, locale);
-  const audio = kind === 'audio';
-  let label = primary;
-  if (status === 'trial') label = t(audio ? 'activity.sampledShort' : 'activity.previewedShort');
-  else if (status === 'used') label = t(audio ? 'activity.heard' : 'activity.viewed');
-  return { primary: label, status, secondary: '' };
+  return { primary: status === 'used' ? usedLabel(kind, t) : primary, status, secondary: '' };
 }

@@ -8,9 +8,9 @@ const en = getTranslator('en-US');
 const work = { workId: 10, clearVersion: 2, version: 'dir' };
 const audio = (row: Partial<ActivitySummary>) => formatActivity({ ...work, ...row }, 'audio', zh, 'zh-CN');
 
-it('keeps unknown activity blank and distinguishes a sample from completed tracks and a replay', () => {
+it('keeps unknown activity blank and distinguishes listening from completed tracks and a replay', () => {
   expect(audio({})).toEqual({ primary: '', secondary: '', status: 'none' });
-  expect(audio({ trialSeconds: 12, touched: 1 })).toMatchObject({ primary: '试听 12 秒', status: 'trial' });
+  expect(audio({ trialSeconds: 12, touched: 1 })).toMatchObject({ primary: '听过', status: 'used' });
   expect(audio({ touched: 1, totalItems: 8, plays: 1 })).toMatchObject({ primary: '听过 1/8 轨', secondary: '' });
   expect(audio({ completed: true, totalItems: 1, plays: 6 })).toMatchObject({ primary: '已听完', secondary: '播放 6 次' });
   const anchor = { kind: 'audio', seconds: 756, index: 3 } as const;
@@ -48,12 +48,23 @@ it('never interprets per-track plays as full repeats of a collection or a manual
 it('keeps a short state only in dedicated media lists and gives a new location precedence', () => {
   const short = (row: Partial<ActivitySummary>) => formatMediaProgress({ ...work, ...row }, 'audio', zh, 'zh-CN');
   expect(short({})).toEqual({ primary: '', secondary: '', status: 'none' });
-  expect(short({ trialSeconds: 12 }).primary).toBe('试听过');
+  expect(short({ trialSeconds: 12 }).primary).toBe('听过');
   expect(short({ touched: 2, totalItems: 5 }).primary).toBe('听过');
   expect(short({ completed: true, plays: 3, totalItems: 1 })).toEqual({ primary: '已听完', status: 'completed', secondary: '' });
   expect(short({ completed: true, anchor: { kind: 'audio', seconds: 97 } }).primary).toBe('01:37');
-  expect(formatMediaProgress({ ...work, trialSeconds: 12 }, 'video', zh, 'zh-CN').primary).toBe('试看过');
-  expect(formatMediaProgress({ ...work, trialSeconds: 12 }, 'video', en, 'en-US').primary).toBe('Previewed');
-  expect(formatMediaProgress({ ...work, trialSeconds: 12 }, 'audio', en, 'en-US').primary).toBe('Sampled');
+  expect(formatMediaProgress({ ...work, trialSeconds: 12 }, 'video', zh, 'zh-CN').primary).toBe('看过');
+  expect(formatMediaProgress({ ...work, trialSeconds: 12 }, 'video', en, 'en-US').primary).toBe('Watched');
+  expect(formatMediaProgress({ ...work, trialSeconds: 12 }, 'audio', en, 'en-US').primary).toBe('Listened');
   expect(formatMediaProgress({ ...work, anchor: { kind: 'image' } }, 'image', zh, 'zh-CN').primary).toBe('已查看');
+});
+
+it.each(['audio', 'video'] as const)('shows the real %s stop point after a seek and short playback', kind => {
+  const row = { ...work, trialSeconds: 7, anchor: { kind, seconds: 105.125, index: 4 } };
+  for (const format of [formatActivity, formatMediaProgress]) {
+    expect(format(row, kind, zh, 'zh-CN')).toMatchObject({
+      primary: kind === 'audio' ? '第 4 轨 · 01:45' : '第 4 集 · 01:45', status: 'resume',
+    });
+    expect(format(row, kind, en, 'en-US').primary).toBe(kind === 'audio' ? 'Track 4 · 01:45' : 'Episode 4 · 01:45');
+    expect(format({ ...row, anchor: undefined, completed: true }, kind, en, 'en-US').status).toBe('completed');
+  }
 });

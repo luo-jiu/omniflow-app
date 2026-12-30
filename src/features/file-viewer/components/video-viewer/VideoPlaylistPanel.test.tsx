@@ -43,7 +43,7 @@ it('batches by file ID under the collection and refreshes on clear without chang
     view = create(<VideoPlaylistPanel {...props} playlist={playlist} active />);
   });
   expect(vi.mocked(queryActivity).mock.calls).toEqual([[3, [25, 22, 23, 24], 77, 'account/3']]);
-  expect(labels()).toEqual(['看到 06:53', '已看完', '试看过', '']);
+  expect(labels()).toEqual(['看到 06:53', '已看完', '看过', '']);
   expect(view.root.findByProps({ 'aria-current': true }).props.title).toBe('EP 22');
   vi.mocked(queryActivity).mockResolvedValueOnce({ ...page, summaries: [] });
   await act(async () => changedActivity('account/3', 77, 'clear'));
@@ -63,5 +63,5 @@ it('skips inactive, unscoped and cross-library rows and loads only a nearby page
     <I18nProvider locale="en-US"><VideoPlaylistPanel {...props} playlist={series} active /></I18nProvider>,
   ));
   expect(vi.mocked(queryActivity).mock.calls).toEqual([[3, episodes.slice(0, 48).map(item => item.nodeId), 77, 'account/3']]);
-  expect(labels().slice(0, 5)).toEqual(['', 'Finished watching', 'Previewed', '', 'Watched to 06:53']);
+  expect(labels().slice(0, 5)).toEqual(['', 'Finished watching', 'Watched', '', 'Watched to 06:53']);
 });
