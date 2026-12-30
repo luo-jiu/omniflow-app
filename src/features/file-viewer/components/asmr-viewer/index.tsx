@@ -54,6 +54,13 @@ import { getCurrentAppLanguage } from '@/features/user/preferences/app-language'
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { describeAsmrMetadataSave } from './asmr-metadata-feedback';
 
+type ListPosition = Pick<AsmrViewerSessionSnapshot,
+  'listAnchorItemId' | 'listAnchorOffsetRatio' | 'listScrollRatio' | 'listScrollTop'>;
+
+const initialListPosition: ListPosition = {
+  listAnchorItemId: null, listAnchorOffsetRatio: 0, listScrollRatio: null, listScrollTop: 0,
+};
+
 interface AsmrViewerProps {
   accountScope: string | null;
   contentRevision: string | null;
@@ -304,6 +311,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const hasLoadedListRef = useRef(false);
   const pendingSessionRestoreRef = useRef<AsmrViewerSessionSnapshot | null>(null);
   const listScrollCaptureRafRef = useRef(0);
+  const lastListPositionRef = useRef<{ path: AsmrPathItem[]; position: ListPosition }>();
   pathStackRef.current = pathStack;
   itemsRef.current = items;
   selectedIdRef.current = selectedId;
@@ -315,35 +323,39 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const captureSessionSnapshot = useCallback((): AsmrViewerSessionSnapshot | null => {
     if (pendingSessionRestoreRef.current) return pendingSessionRestoreRef.current;
     if (!hasLoadedListRef.current || pathStackRef.current.length === 0) return null;
+    const path = pathStackRef.current;
     const viewport = listViewportRef.current;
-    const scrollTop = Math.max(viewport?.scrollTop ?? 0, 0);
-    const maxScrollable = viewport
-      ? Math.max(viewport.scrollHeight - viewport.clientHeight, 0)
-      : 0;
-    let anchorItemId: number | null = null;
-    let anchorOffsetRatio = 0;
-    for (const item of itemsRef.current) {
-      const element = rowElementMapRef.current.get(item.id);
-      if (!element || element.offsetTop > scrollTop + 1) continue;
-      anchorItemId = item.id;
-      anchorOffsetRatio = Math.min(
-        Math.max((scrollTop - element.offsetTop) / Math.max(element.offsetHeight, 1), 0),
-        1,
-      );
+    const rows = rowElementMapRef.current;
+    const first = itemsRef.current[0];
+    // Parked rows have zero geometry and unmount removes the refs. Only the
+    // list position can be reused: playback and selection can still change.
+    if (viewport?.clientHeight && first && rows.get(first.id)?.offsetHeight) {
+      const scrollTop = Math.max(viewport.scrollTop, 0);
+      const maxScrollable = viewport.scrollHeight - viewport.clientHeight;
+      let listAnchorItemId: number | null = null;
+      let listAnchorOffsetRatio = 0;
+      for (const item of itemsRef.current) {
+        const row = rows.get(item.id);
+        if (!row?.offsetHeight || row.offsetTop > scrollTop) break;
+        listAnchorItemId = item.id;
+        listAnchorOffsetRatio = Math.min((scrollTop - row.offsetTop) / row.offsetHeight, 1);
+      }
+      lastListPositionRef.current = {
+        path,
+        position: {
+          listAnchorItemId, listAnchorOffsetRatio, listScrollTop: scrollTop,
+          listScrollRatio: maxScrollable > 0 ? scrollTop / maxScrollable : null,
+        },
+      };
     }
-    if (anchorItemId == null && itemsRef.current.length > 0) {
-      anchorItemId = itemsRef.current[0].id;
-    }
+    const last = lastListPositionRef.current;
     return {
+      ...(last?.path === path ? last.position : initialListPosition),
       currentAudioId: currentAudioIdRef.current,
       currentAudioParentNodeId: currentAudioIdRef.current == null
         ? null
         : currentAudioParentNodeIdRef.current,
-      listAnchorItemId: anchorItemId,
-      listAnchorOffsetRatio: anchorOffsetRatio,
-      listScrollRatio: maxScrollable > 0 ? scrollTop / maxScrollable : null,
-      listScrollTop: scrollTop,
-      pathStack: pathStackRef.current.map(({ id, name }) => ({ id, name })),
+      pathStack: path.map(({ id, name }) => ({ id, name })),
       selectedId: selectedIdRef.current,
     };
   }, []);
@@ -542,6 +554,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     options?: { animateTransition?: boolean; automatic?: boolean; position?: MediaPosition; paused?: boolean },
   ) => {
     const requestId = beginPlaybackRequest();
+    const pendingResume = new AbortController();
     activePlaybackRequestIdRef.current = requestId;
     notifyRetentionChanged();
     try {
@@ -560,7 +573,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       const activity = trackSource(queue, queue.findIndex(item => item.id === targetAudio.id));
       const [url, position] = await Promise.all([
         getFileLink(targetAudio.id, libraryId, 60),
-        options?.automatic ? undefined : options?.position ?? loadMediaResume(activity, 'item'),
+        options?.automatic ? undefined : options?.position ?? loadMediaResume(activity, 'item', pendingResume),
       ]);
       if (!isPlaybackRequestCurrent(requestId)) return;
       if (typeof target === 'number' && !activeRef.current) return;
@@ -615,6 +628,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       runtimeLogger.error('ASMR 音频播放失败:', error);
       Toast.error(localizeApiError(error, t, t('activity-media.playFailed')));
     } finally {
+      pendingResume.abort();
       if (activePlaybackRequestIdRef.current === requestId) {
         activePlaybackRequestIdRef.current = null;
         notifyRetentionChanged();
@@ -841,6 +855,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         restoredPath = nextPath;
       }
       hasLoadedListRef.current = true;
+      if (restoredPath.length !== restorePath.length) pendingSessionRestoreRef.current = null;
       const restoredSelectedId = pendingRestore?.selectedId ?? null;
       setSelectedId(restoredItems.some(item => item.id === restoredSelectedId) ? restoredSelectedId : null);
       if (pendingRestore?.currentAudioId && isOwnedSourceRef.current && playerSrcRef.current) {

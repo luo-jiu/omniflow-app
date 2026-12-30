@@ -610,7 +610,7 @@ export const VideoViewerWrapper = styled.div`
     flex-wrap: wrap;
   }
 
-  .controls-row .semi-button {
+  .controls-row :is(.semi-button, .video-icon-button) {
     flex-shrink: 0;
     font-size: var(--video-font-control);
     border-radius: var(--app-radius-medium);
@@ -625,13 +625,13 @@ export const VideoViewerWrapper = styled.div`
     padding: 0 8px;
   }
 
-  .controls-row .semi-button:hover:not(:disabled),
-  .controls-row .semi-button:focus-visible:not(:disabled) {
+  .controls-row :is(.semi-button, .video-icon-button):hover:not(:disabled),
+  .controls-row :is(.semi-button, .video-icon-button):focus-visible:not(:disabled) {
     color: #fff;
     background: rgba(255, 255, 255, 0.12);
   }
 
-  .controls-row .semi-button:focus-visible {
+  .controls-row :is(.semi-button, .video-icon-button):focus-visible {
     outline: 2px solid var(--semi-color-primary);
     outline-offset: 2px;
   }

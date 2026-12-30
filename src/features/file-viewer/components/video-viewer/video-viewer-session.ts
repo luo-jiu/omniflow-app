@@ -20,6 +20,8 @@ export interface VideoPlaybackProgress {
 }
 
 export interface VideoViewerSessionSnapshot extends VideoPlaybackProgress {
+  mediaNodeId?: number;
+  workId?: number;
   playbackRate: number;
   subtitleEnabled: boolean;
   subtitleSourceId: string | null;
@@ -46,6 +48,8 @@ export function parseVideoViewerSessionSnapshot(value: unknown): VideoViewerSess
   const subtitleSourceId = candidate.subtitleSourceId;
   if (
     currentTime == null
+    || (candidate.mediaNodeId !== undefined && (!Number.isSafeInteger(candidate.mediaNodeId) || candidate.mediaNodeId <= 0))
+    || (candidate.workId !== undefined && (!Number.isSafeInteger(candidate.workId) || candidate.workId <= 0))
     || duration == null
     || currentTime < 0
     || duration < 0
@@ -59,6 +63,8 @@ export function parseVideoViewerSessionSnapshot(value: unknown): VideoViewerSess
     return null;
   }
   return {
+    mediaNodeId: candidate.mediaNodeId,
+    workId: candidate.workId,
     currentTime: clamp(currentTime, 0, MAX_MEDIA_DURATION_SECONDS),
     duration: clamp(duration, 0, MAX_MEDIA_DURATION_SECONDS),
     updatedAt: candidate.updatedAt,

@@ -493,10 +493,11 @@ export class GlobalAudioPlayer {
     const track = playlist.tracks[target];
     if (!track || target === this.trackIndex) return;
     const requestId = this.beginPlaybackRequest();
+    const resume = new AbortController();
     try {
       const [url, position] = await Promise.all([
         getFileLink(track.nodeId, this.libraryId),
-        loadMediaResume(track.activity, this.ownerType === 'asmr' ? 'item' : 'work'),
+        loadMediaResume(track.activity, this.ownerType === 'asmr' ? 'item' : 'work', resume),
       ]);
       if (!url || !this.isPlaybackRequestCurrent(requestId)) return;
       const currentTrack = this.presentation.playlist?.tracks.find(item => item.nodeId === track.nodeId);
@@ -520,6 +521,8 @@ export class GlobalAudioPlayer {
       await this.play(requestId);
     } catch (error) {
       if (this.isPlaybackRequestCurrent(requestId)) runtimeLogger.error('切换音轨失败:', error);
+    } finally {
+      resume.abort();
     }
   }
 }

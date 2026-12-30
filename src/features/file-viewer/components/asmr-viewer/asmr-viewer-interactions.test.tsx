@@ -13,6 +13,7 @@ import { MediaPlaybackControls } from '../media-playback-controls';
 import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
 import { IpcRequestError } from '@/service/request/ipcRequest';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import type { AsmrViewerSessionSnapshot } from './asmr-viewer-session';
 import AsmrViewer from './index';
 
 const mocks = vi.hoisted(() => {
@@ -50,6 +51,7 @@ const mocks = vi.hoisted(() => {
     openNativeMenu: vi.fn(),
     download: vi.fn(),
     setFileUrl: vi.fn(),
+    capture: (): AsmrViewerSessionSnapshot | null => null,
     jump: vi.fn<() => ActivityMark | undefined>(),
     consume: vi.fn(),
     summaries: vi.fn<() => ReadonlyMap<number, ActivitySummary>>(),
@@ -128,7 +130,10 @@ vi.mock('@/features/file-viewer/session', () => {
     notifyRetentionChanged: () => undefined,
     waitForInitialRestore: async () => 'none',
   };
-  return { useViewerSession: () => session };
+  return { useViewerSession: ({ adapter }: { adapter: { capture: typeof mocks.capture } }) => {
+    mocks.capture = adapter.capture;
+    return session;
+  } };
 });
 vi.mock('@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress', () => ({
   AudioDockProgress: () => null,
@@ -138,10 +143,11 @@ let renderer: TestRenderer.ReactTestRenderer;
 // Match the application's createRoot batching for async player updates.
 const rendererOptions = { unstable_isConcurrent: true, createNodeMock: () => null };
 
-function renderViewer(appearance: ThemeView | null = null) {
+function renderViewer(appearance: ThemeView | null = null, active = true) {
   return <AppearanceViewContext.Provider value={appearance}>
     <AsmrViewer
       accountScope={null}
+      active={active}
       contentRevision={null}
       folderNodeId={100}
       fileUrl="asmr://library/3/node/100"
@@ -183,6 +189,56 @@ async function doubleClickRow(name: string) {
 function findInlineButton(label: string) {
   return row('第一首.mp3').findAllByType('button').find(button => button.props['aria-label'] === label);
 }
+
+describe('ASMR list session', () => {
+  async function mountScrolledList() {
+    const viewport = Object.assign(new EventTarget(), { scrollTop: 85, clientHeight: 68, scrollHeight: 204 });
+    const ids: number[] = [];
+    act(() => renderer.unmount());
+    await act(async () => {
+      renderer = TestRenderer.create(renderViewer(), {
+        ...rendererOptions,
+        createNodeMock({ props }) {
+          if (props.className === 'list-shell') return viewport;
+          const id = props['data-file-label-node-id'];
+          if (!id) return null;
+          if (!ids.includes(id)) ids.push(id);
+          return {
+            get offsetHeight() { return viewport.clientHeight ? 34 : 0; },
+            get offsetTop() { return this.offsetHeight * ids.indexOf(id); },
+          };
+        },
+      });
+    });
+    return { viewport, position: {
+      listAnchorItemId: ids[2], listAnchorOffsetRatio: 0.5, listScrollTop: 85, listScrollRatio: 85 / 136,
+    } };
+  }
+
+  it('keeps the measured row through parking and cleanup while background playback changes', async () => {
+    const { viewport, position } = await mountScrolledList();
+    await doubleClickRow('第二首.mp3');
+    expect(mocks.capture()).toMatchObject({ ...position, currentAudioId: 102 });
+    Object.assign(viewport, { clientHeight: 0, scrollTop: 0, scrollHeight: 0 });
+    await act(async () => renderer.update(renderViewer(null, false)));
+    const [entry] = mediaRegistry.getEntries();
+    await act(async () => { await mediaRegistry.nextTrack(entry.entryId); });
+    expect(mocks.capture()).toMatchObject({ ...position, currentAudioId: 101, currentAudioParentNodeId: 100, selectedId: 101 });
+    act(() => globalAudioPlayer.clear());
+    act(() => renderer.unmount());
+    expect(mocks.capture()).toMatchObject({ ...position, currentAudioId: null, currentAudioParentNodeId: null });
+  });
+
+  it('does not reuse an old row when the new directory has no layout yet', async () => {
+    const { viewport, position } = await mountScrolledList();
+    expect(mocks.capture()).toMatchObject(position);
+    Object.assign(viewport, { clientHeight: 0, scrollTop: 0, scrollHeight: 0 });
+    await doubleClickRow('资料');
+    expect(mocks.capture()).toMatchObject({
+      pathStack: [{ id: 100 }, { id: 103 }], listAnchorItemId: null, listScrollTop: 0, listScrollRatio: null,
+    });
+  });
+});
 
 describe('ASMR metadata editor', () => {
   const modal = () => renderer.root.findByProps({ okText: '保存' });
@@ -290,7 +346,8 @@ describe('ASMR directory interactions', () => {
     await doubleClickRow('第二首.mp3');
     vi.mocked(loadMediaResume).mockResolvedValueOnce({ kind: 'audio', seconds: 90 });
     await act(async () => renderer.root.findByType(MediaPlaybackControls).props.onForward());
-    expect(loadMediaResume).toHaveBeenLastCalledWith(expect.objectContaining({ workId: 100, itemId: 101 }), 'item');
+    expect(loadMediaResume).toHaveBeenLastCalledWith(expect.objectContaining({ workId: 100, itemId: 101 }), 'item', expect.any(AbortController));
+    expect(vi.mocked(loadMediaResume).mock.lastCall?.[2]?.signal.aborted).toBe(true);
     expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, currentTime: 90, isPlaying: true });
     await act(async () => renderer.root.findByType(MediaPlaybackControls).props.onBack());
     vi.mocked(loadMediaResume).mockResolvedValueOnce({ kind: 'audio', seconds: 90 });

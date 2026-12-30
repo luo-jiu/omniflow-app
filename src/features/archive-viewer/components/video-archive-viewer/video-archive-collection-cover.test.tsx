@@ -2,6 +2,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { ArchiveCardDTO, ArchiveCardsPageResult } from '@/features/file-explorer/services/file.api';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
@@ -20,6 +21,11 @@ const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink, loadSubtitles, op
   setFileUrl: vi.fn(),
 }));
 const personal = vi.hoisted(() => new Map());
+const { tabs, activateTab, readSummary } = vi.hoisted(() => ({
+  tabs: [] as FileViewerTab[],
+  activateTab: vi.fn(),
+  readSummary: vi.fn(async (_libraryId: number, id: number) => personal.get(id)),
+}));
 const { readActivity, controlActivity } = vi.hoisted(() => ({
   readActivity: vi.fn((_viewport: unknown, _libraryId: number, active: boolean, rows: { workId: number }[]) =>
     new Map(active ? rows.map(({ workId }) => [workId, personal.get(workId)]) : [])),
@@ -33,7 +39,7 @@ vi.mock('@/features/personal-activity/services/activity.api', async importOrigin
 vi.mock('@/features/personal-activity/services/activity-store', async importOriginal => ({
   ...await importOriginal<typeof import('@/features/personal-activity/services/activity-store')>(),
   controlActivity,
-  loadActivitySummary: async (_libraryId: number, id: number) => personal.get(id),
+  loadActivitySummary: readSummary,
 }));
 vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: ({ onOk }: { onOk: () => void }) => onOk() }));
 const visibleLabels = vi.hoisted(() => ({
@@ -58,7 +64,7 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
 }));
 vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: vi.fn() }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ capture: vi.fn() }) }));
-vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), setFileUrl }) }));
+vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ tabs, activateTab, closeTabByNodeId: vi.fn(), setFileUrl }) }));
 vi.mock('@/features/file-viewer/services/video-subtitle-sources', () => ({
   loadVideoPlaylistItemSubtitleSources: loadSubtitles,
 }));
@@ -177,9 +183,24 @@ function clip(id: number, sortOrder: number, coverNodeId?: number): ArchiveCardD
   return { id, name: `Clip ${id}`, mediaNodeId: id + 100, sortOrder, coverNodeId };
 }
 
+function openVideo(nodeId: number, collectionId?: number): FileViewerTab {
+  return {
+    id: `node:${nodeId}`, libraryId, nodeId, fileName: 'Already open', fileUrl: sourceUrl(nodeId) + '?signed=old',
+    fileType: 'video', contentRevision: 'revision-1', loading: false, videoAutoPlay: false,
+    videoPlaylist: collectionId ? {
+      id: 'existing', title: 'Existing collection', openedFromCollection: false,
+      source: { kind: 'video_archive_collection', libraryId, nodeId: collectionId },
+      items: [{ nodeId, libraryId, title: 'Selected episode' }],
+    } : null,
+  };
+}
+
 beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', FixtureObserver);
   personal.clear();
+  tabs.length = 0;
+  activateTab.mockClear();
+  readSummary.mockClear();
   readActivity.mockClear();
   controlActivity.mockClear();
   previewObservers.length = 0;
@@ -189,6 +210,71 @@ beforeEach(() => {
   loadSubtitles.mockReset().mockResolvedValue([]);
   openMenu.mockReset();
   setFileUrl.mockReset();
+});
+
+it.each(['file', 'folder', 'both'])('focuses the existing standalone video without changing its source (%s)', async owner => {
+  if (owner !== 'file') tabs.push({ ...openVideo(23), videoMediaNodeId: 123 });
+  if (owner !== 'folder') tabs.push(openVideo(123));
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(23, 1, 900)]));
+  await renderArchive();
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(activateTab).toHaveBeenCalledWith(owner === 'folder' ? 'node:23' : 'node:123');
+  expect(getFileLink).not.toHaveBeenCalled();
+  expect(loadSubtitles).not.toHaveBeenCalled();
+  expect(setFileUrl).not.toHaveBeenCalled();
+});
+
+it('activates the manually selected episode before loading the collection or refreshing its saved position', async () => {
+  tabs.push(openVideo(134, 20));
+  personal.set(20, { workId: 20, itemId: 133, anchor: { kind: 'video', seconds: 42 } });
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20, 900)]));
+  await renderArchive();
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(activateTab).toHaveBeenCalledWith('node:134');
+  expect(readSummary).not.toHaveBeenCalled();
+  expect(fetchArchiveCardsPage).toHaveBeenCalledOnce();
+  expect(getFileLink).not.toHaveBeenCalled();
+  expect(loadSubtitles).not.toHaveBeenCalled();
+  expect(setFileUrl).not.toHaveBeenCalled();
+});
+
+it('does not substitute a collection episode, another library or an outdated primary file for a standalone video', async () => {
+  tabs.push(openVideo(123, 20), { ...openVideo(23), videoMediaNodeId: 125 }, { ...openVideo(123), libraryId: 4 });
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(23, 1, 900)]));
+  await renderArchive();
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(activateTab).not.toHaveBeenCalled();
+  expect(setFileUrl.mock.lastCall?.[3]).toBe(123);
+  expect(setFileUrl.mock.lastCall?.[4].videoPlaylist).toBeUndefined();
+});
+
+it('opens a collection separately from a standalone video and an unrelated collection', async () => {
+  const wrongSource = openVideo(135, 20);
+  wrongSource.videoPlaylist!.source!.libraryId = 4;
+  tabs.push(openVideo(133), openVideo(134, 21), wrongSource);
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20, 900)]))
+    .mockResolvedValueOnce(page([clip(33, 1)]));
+  await renderArchive();
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(activateTab).not.toHaveBeenCalled();
+  expect(readSummary).toHaveBeenCalledWith(libraryId, 20, undefined, true);
+  expect(setFileUrl.mock.lastCall?.[3]).toBe(133);
+  expect(setFileUrl.mock.lastCall?.[4].videoPlaylist.source.nodeId).toBe(20);
+});
+
+it('ignores an older signed link after focusing an open video even when the archive stays visible in a split', async () => {
+  tabs.push(openVideo(124));
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(23, 1, 900), clip(24, 2, 900)]));
+  let finishLink!: (url: string) => void;
+  getFileLink.mockReturnValueOnce(new Promise<string>(resolve => { finishLink = resolve; }));
+  await renderArchive();
+  const cards = viewer.root.findAllByType('article');
+  await act(async () => cards[0].props.onDoubleClick());
+  expect(getFileLink).toHaveBeenCalledOnce();
+  await act(async () => cards[1].props.onDoubleClick());
+  expect(activateTab).toHaveBeenCalledWith('node:124');
+  await act(async () => finishLink(previewUrl));
+  expect(setFileUrl).not.toHaveBeenCalled();
 });
 
 it('opens a direct video with its same-name subtitle even when its card has no subtitle count', async () => {
@@ -289,7 +375,8 @@ it('keeps intrinsic duration and real episode count in every view without probin
       : card.findByType(ArchiveActivity).props.facts);
     expect(facts).toEqual(['12:35:00', '113 集', '合集', '合集', undefined]);
     expect(cards.map(card => card.findByType(ArchiveActivity).props.activity.status))
-      .toEqual(['completed', 'resume', 'used', 'trial', 'none']);
+      .toEqual(['completed', 'resume', 'used', 'used', 'none']);
+    expect(cards[3].findByType(ArchiveActivity).props.activity.primary).toBe('看过');
     expect(cards[1].props['aria-description']).toContain('第 4 集 · 08:12');
     expect(cards[1].props['aria-description']).toContain('113 集');
     expect(cards[1].findAllByProps({ className: 'card-summary' })).toHaveLength(mode === '卡片视图' ? 1 : 0);
@@ -388,8 +475,22 @@ it('resumes the matching episode after reordering across pages and preserves pla
   await act(async () => viewer.root.findByType('article').props.onDoubleClick());
   expect(loadSubtitles).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 134 }));
   expect(setFileUrl.mock.lastCall?.[3]).toBe(134);
+  expect(setFileUrl.mock.lastCall?.[4]).toMatchObject({ videoAutoPlay: true, videoPlaylist: { openedFromCollection: true } });
   expect(setFileUrl.mock.lastCall?.[4].videoPlaylist.items.map((item: { nodeId: number }) => item.nodeId))
     .toEqual([133, 134, 135]);
+});
+
+it.each([
+  { completed: true }, { trialSeconds: 7 }, { anchor: { kind: 'audio', seconds: 8 } },
+  { anchor: { kind: 'video', seconds: 35 } }, { anchor: { kind: 'video', seconds: -2 } },
+])('opens the first playable episode when the collection has no valid position (%j)', async row => {
+  personal.set(20, { workId: 20, itemId: 134, ...row });
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20, 811)]))
+    .mockResolvedValueOnce(page([clip(33, 1), { ...clip(34, 2), durationSeconds: 35 }]));
+  await renderArchive();
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(setFileUrl.mock.lastCall?.[3]).toBe(133);
+  expect(setFileUrl.mock.lastCall?.[4]).toMatchObject({ videoAutoPlay: true, videoPlaylist: { openedFromCollection: true } });
 });
 
 it('plays one card in place, ignores an older source request and only seeks in detailed view', async () => {

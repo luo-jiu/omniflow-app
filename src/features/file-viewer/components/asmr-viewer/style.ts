@@ -283,6 +283,8 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .rows {
+    /* Row offsets for session anchors must exclude the cover and breadcrumb. */
+    position: relative;
     flex: none;
     display: flex;
     flex-direction: column;

@@ -89,6 +89,7 @@ export function useAudioCardPlayback({
       return false;
     }
     const requestId = beginPlaybackRequest();
+    const resume = new AbortController();
     activeRequestIdRef.current = requestId;
     onPendingChange(true);
 
@@ -97,7 +98,7 @@ export function useAudioCardPlayback({
       const restart = options.restart || options.automatic;
       const [nextUrl, position] = await Promise.all([
         bareAudioMode ? fileUrl : getFileLink(card.mediaNodeId || card.id, libraryId, AUDIO_LINK_EXPIRY_MINUTES),
-        options.locate ?? (restart ? undefined : loadMediaResume(activity, 'work')),
+        options.locate ?? (restart ? undefined : loadMediaResume(activity, 'work', resume)),
       ]);
       if (!nextUrl) throw new Error(translate('media.download.fileLinkMissing'));
       if (!isPlaybackRequestCurrent(requestId)) return false;
@@ -140,6 +141,7 @@ export function useAudioCardPlayback({
       Toast.error(localizeApiError(error, translate, translate('activity-media.playFailed')));
       return false;
     } finally {
+      resume.abort();
       if (activeRequestIdRef.current === requestId) {
         activeRequestIdRef.current = null;
         onPendingChange(false);

@@ -56,7 +56,8 @@ it('locates a mark without starting playback or changing the saved position', as
   expect(options.play).not.toHaveBeenCalled();
   vi.mocked(loadMediaResume).mockResolvedValueOnce({ kind: 'audio', seconds: 756 });
   await api.playCard({ ...card, mediaNodeId: 23 });
-  expect(loadMediaResume).toHaveBeenCalledWith(expect.objectContaining({ libraryId: 3, workId: 12, itemId: 23 }), 'work');
+  expect(loadMediaResume).toHaveBeenCalledWith(expect.objectContaining({ libraryId: 3, workId: 12, itemId: 23 }), 'work', expect.any(AbortController));
+  expect(vi.mocked(loadMediaResume).mock.lastCall?.[2]?.signal.aborted).toBe(true);
   expect(options.restorePosition).toHaveBeenLastCalledWith(1, { kind: 'audio', seconds: 756 }, false);
   expect(options.play).toHaveBeenCalledOnce();
 });

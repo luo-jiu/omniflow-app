@@ -37,11 +37,15 @@ import { useVideoDownloadMenu } from './use-video-download-menu';
 import { useVideoSubtitles } from './use-video-subtitles';
 import { useVideoTracks } from './use-video-tracks';
 import { useCompatibleVideoAudio } from './use-compatible-video-audio';
-import { ActivityMarkButton, consumeActivityJump, loadActivitySummary } from '@/features/personal-activity';
-import { validMediaPosition } from '../../services/media-resume';
+import { ActivityMarkButton, consumeActivityJump } from '@/features/personal-activity';
+import { validMediaPosition, waitForMediaDuration } from '../../services/media-resume';
+import { readVideoSummary, videoResumeTarget } from '../../services/video-resume';
 import { mediaAnchor } from '../../services/media-activity';
 import { moveActivityJump } from '@/features/personal-activity/services/jump';
+import { subscribeActivity } from '@/features/personal-activity/services/changes';
 import { useVideoActivity } from './use-video-activity';
+import { useVideoStart } from './use-video-start';
+import { ReaderWakeContext } from '../../session/reader-wake';
 import { readVideoNode, videoNodeOwner } from './video-node-preferences';
 import { AudioDockMeteor } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
@@ -168,6 +172,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const rateControlRef = useRef<HTMLDivElement>(null);
   const playlistControlRef = useRef<HTMLDivElement>(null);
   const { source: activity, mark, episodeMark, setOrigin } = useVideoActivity(libraryId, mediaNodeId ?? nodeId, playlist, active);
+  const itemId = activity?.itemId;
+  const workId = activity?.workId;
+  const fromCollection = Boolean(playlist?.openedFromCollection && workId !== itemId);
+  const [mounted] = useState(() => ({ url, itemId, workId }));
+  const waking = React.useContext(ReaderWakeContext) && mounted.url === url
+    && mounted.itemId === itemId && mounted.workId === workId;
   const inspectingMark = useRef(false);
   const coverOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, nodeId), [accountScope, libraryId, nodeId]);
   const subtitleOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, mediaNodeId ?? nodeId),
@@ -176,6 +186,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const coverNodeId = configuredCover && configuredCover.owner === coverOwner ? configuredCover.id : routeCoverNodeId;
   const pendingRestoreTimeRef = useRef<number | null>(null);
   const playbackInteractedRef = useRef(false);
+  const resumeRead = useRef<Promise<void> | null>(null);
+  const personalTimeline = useRef(false);
   const pendingRestoreNodeIdRef = useRef<number | null>(null);
   const lastPlaybackProgressRef = useRef<VideoPlaybackProgress | null>(null);
   const isMountedRef = useRef(true);
@@ -355,6 +367,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       ? Math.min(Math.max(video.ended ? 0 : video.currentTime, 0), durationValue)
       : lastPlaybackProgressRef.current?.currentTime ?? 0;
     return {
+      mediaNodeId: itemId,
+      workId,
       currentTime: inspectingMark.current ? lastPlaybackProgressRef.current?.currentTime ?? 0 : currentValue,
       duration: durationValue,
       updatedAt: lastPlaybackProgressRef.current?.updatedAt ?? '',
@@ -364,28 +378,31 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       subtitleFontSize: subtitleFontSizeRef.current,
       subtitleBottomOffset: subtitleBottomOffsetRef.current,
     };
-  }, [readPlaybackClock]);
+  }, [itemId, readPlaybackClock, workId]);
 
   // Either metadata or the device snapshot can arrive first. A pooled element
   // may still describe the old source when the session adapter first runs.
   const applyPendingRestoreTime = useCallback(() => {
     const video = videoRef.current;
     const pendingTime = pendingRestoreTimeRef.current;
-    if (resumingPlayer || !video || pendingTime === null || video.getAttribute('src') !== url
+    if (resumingPlayer || !video || pendingTime === null || resumeRead.current || video.getAttribute('src') !== url
       || video.readyState < HTMLMediaElement.HAVE_METADATA || !Number.isFinite(video.duration) || video.duration <= 0) return;
     pendingRestoreTimeRef.current = null;
-    if (pendingTime < 0 || pendingTime >= video.duration || inspectingMark.current) return;
-    const nextTime = pendingTime;
-    video.currentTime = nextTime;
+    if (inspectingMark.current || playbackInteractedRef.current) return;
+    const nextTime = validMediaPosition({ seconds: pendingTime }, video.duration) ? pendingTime : 0;
+    if (video.currentTime !== nextTime) video.currentTime = nextTime;
     setCurrentTime(nextTime);
   }, [resumingPlayer, url]);
 
   const restoreVideoSession = useCallback((payload: VideoViewerSessionSnapshot) => {
     const snapshot = parseVideoViewerSessionSnapshot(payload);
     if (!snapshot) return;
+    // A folder can point to a different file and the same file may be watched
+    // independently of its collection. A legacy snapshot only identifies the tab.
+    if (itemId && ((snapshot.mediaNodeId ?? nodeId) !== itemId || (snapshot.workId ?? nodeId) !== workId)) return;
     // A live player may have advanced or been paused while the viewer was gone.
     // Keep its timeline even if metadata or the Cold snapshot arrives later.
-    if (!resumingPlayer && !inspectingMark.current) {
+    if (!resumingPlayer && !inspectingMark.current && !personalTimeline.current && !playbackInteractedRef.current) {
       const progress: VideoPlaybackProgress = {
         currentTime: snapshot.currentTime,
         duration: snapshot.duration,
@@ -393,12 +410,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       };
       lastPlaybackProgressRef.current = progress;
       pendingRestoreTimeRef.current = resolveRestorableTime(progress);
-      pendingRestoreNodeIdRef.current = nodeId ?? null;
+      pendingRestoreNodeIdRef.current = itemId ?? nodeId ?? null;
       applyPendingRestoreTime();
     }
     setPlaybackRate(snapshot.playbackRate);
     restoreWarmSubtitles(snapshot);
-  }, [applyPendingRestoreTime, nodeId, restoreWarmSubtitles, resumingPlayer]);
+  }, [applyPendingRestoreTime, itemId, nodeId, restoreWarmSubtitles, resumingPlayer, workId]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<VideoViewerSessionSnapshot>>(() => ({
     capture: captureVideoSession,
@@ -571,7 +588,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   // The local restore gate may already have settled with no snapshot while
   // remote progress is still in flight. Keep manual playback authoritative.
   const markPlaybackInteracted = useCallback(() => {
-    if (!markVideoSessionInteracted()) return;
+    markVideoSessionInteracted();
     playbackInteractedRef.current = true;
     pendingRestoreTimeRef.current = null;
   }, [markVideoSessionInteracted]);
@@ -644,6 +661,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
     const onPlay = () => {
       if (video.paused || video.ended) return;
+      playbackInteractedRef.current = true;
       inspectingMark.current = false;
       setIsPlaying(true);
     };
@@ -704,6 +722,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     if (!video) return;
     const isSameSource = video.getAttribute('src') === url;
     playbackInteractedRef.current = false;
+    personalTimeline.current = false;
     inspectingMark.current = false;
 
     if (isSameSource) {
@@ -714,17 +733,17 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       return;
     }
 
-    if (pendingRestoreNodeIdRef.current !== (nodeId ?? null)) {
+    if (pendingRestoreNodeIdRef.current !== (itemId ?? nodeId ?? null)) {
       pendingRestoreTimeRef.current = null;
       lastPlaybackProgressRef.current = null;
     }
-    pendingRestoreNodeIdRef.current = nodeId ?? null;
+    pendingRestoreNodeIdRef.current = itemId ?? nodeId ?? null;
     video.src = url;
     video.load();
     setCurrentTime(0);
     setIsPlaying(false);
     setLoadingPhase('opening');
-  }, [nodeId, url]);
+  }, [itemId, nodeId, url]);
 
   const audioFailed = useCompatibleVideoAudio(videoRef, url, audioCodec, openStream, videoElementKey);
   useEffect(() => {
@@ -763,52 +782,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [startMeteor, transition?.id]);
 
   useEffect(() => {
-    if (!autoPlay || resumingPlayer || mark || inspectingMark.current) return;
-    const video = videoRef.current;
-    if (!video || video.error) return;
-    const finish = beginPlaybackTask();
-    let timer: number | undefined;
-    const removeReadyListeners = () => {
-      video.removeEventListener('loadedmetadata', play);
-      video.removeEventListener('canplay', play);
-    };
-    const stop = () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-      removeReadyListeners();
-      video.removeEventListener('error', stop);
-      video.removeEventListener('abort', onAbort);
-      video.removeEventListener('pause', stop);
-      finish();
-    };
-    const onAbort = () => {
-      // Replacing src can queue an abort from the old request after load().
-      if (video.networkState !== HTMLMediaElement.NETWORK_LOADING || video.error) stop();
-    };
-    const play = async () => {
-      removeReadyListeners();
-      try {
-        await video.play();
-      } catch (error) {
-        runtimeLogger.warn('自动播放合集视频失败:', error);
-      } finally {
-        stop();
-      }
-    };
-
-    video.addEventListener('error', stop);
-    video.addEventListener('abort', onAbort);
-    video.addEventListener('pause', stop);
-    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-      timer = window.setTimeout(play, 0);
-    } else {
-      // A metadata-only preload may never reach canplay until play() runs.
-      video.addEventListener('loadedmetadata', play);
-      video.addEventListener('canplay', play);
-    }
-    return stop;
-  }, [autoPlay, beginPlaybackTask, mark, resumingPlayer, url]);
-
-  useEffect(() => {
     if (!coverOwner) return;
     let stale = false;
     void readVideoNode(coverOwner).then(detail => {
@@ -821,22 +794,65 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     return () => { stale = true; };
   }, [coverOwner]);
 
-  const itemId = activity?.itemId;
-  const workId = activity?.workId;
   useEffect(() => {
-    if (!libraryId || !itemId || !workId || resumingPlayer || mark || inspectingMark.current) return;
-    let stale = false;
-    // The latest episode in a collection may be different from the one opened.
-    const summary = loadActivitySummary(libraryId, itemId, itemId === workId ? undefined : workId);
-    void Promise.all([summary, waitForInitialRestore()]).then(([row, initial]) => {
-      if (stale || !row || initial === 'blocked' || playbackInteractedRef.current || inspectingMark.current) return;
-      const position = row.itemId === itemId && row.anchor?.kind === 'video' ? row.anchor.seconds : undefined;
-      if (position == null && !row.completed && !row.clearVersion && !row.generation) return;
-      pendingRestoreTimeRef.current = position ?? 0;
+    if (!libraryId || !itemId || !workId || resumingPlayer || mark || episodeMark || inspectingMark.current) return;
+    // The archive already refreshed the whole work to choose its first file.
+    // A manual switch must instead read that episode under its parent.
+    const id = fromCollection ? workId : itemId;
+    const parent = id === workId ? undefined : workId;
+    const local = waitForInitialRestore();
+    // A reclaimed, still-open player owns its exact paused frame. Only the
+    // matching session adapter can have restored a warm position at mount.
+    const paused = waking ? lastPlaybackProgressRef.current : null;
+    const initialPosition = async () => {
+      if (paused && validMediaPosition({ seconds: paused.currentTime }, paused.duration)
+        && await local === 'warm') return paused.currentTime;
+      const row = await readVideoSummary(libraryId, id, parent, !fromCollection, local);
+      if (!row) return;
+      const target = videoResumeTarget(row, id);
+      // Cleared or completed records suppress the device fallback on a new open.
+      return target?.itemId === itemId ? target.seconds : 0;
+    };
+    const read = initialPosition().then(seconds => {
+      if (resumeRead.current !== read) return;
+      resumeRead.current = null;
+      if (playbackInteractedRef.current || inspectingMark.current) return;
+      if (seconds !== undefined) {
+        personalTimeline.current = true;
+        pendingRestoreTimeRef.current = seconds;
+      }
       applyPendingRestoreTime();
     });
-    return () => { stale = true; };
-  }, [applyPendingRestoreTime, itemId, libraryId, mark, resumingPlayer, waitForInitialRestore, workId]);
+    resumeRead.current = read;
+    const unsubscribe = subscribeActivity(libraryId, change => {
+      if (change.type !== 'control' || (change.workId && change.workId !== workId)
+        || (change.action !== 'clear' && change.action !== 'complete')
+        || playbackInteractedRef.current || inspectingMark.current) return;
+      resumeRead.current = null;
+      personalTimeline.current = true;
+      pendingRestoreTimeRef.current = 0;
+      applyPendingRestoreTime();
+    });
+    return () => {
+      unsubscribe();
+      resumeRead.current = null;
+    };
+  }, [applyPendingRestoreTime, episodeMark, fromCollection, itemId, libraryId, mark, resumingPlayer, waitForInitialRestore, waking, workId]);
+
+  const preparePlayback = useCallback((signal: AbortSignal) => {
+    const position = () => {
+      const video = videoRef.current;
+      if (signal.aborted || !video || !pendingRestoreTimeRef.current) return;
+      return waitForMediaDuration(video, signal).then(() => {
+        if (!signal.aborted) applyPendingRestoreTime();
+      });
+    };
+    return resumeRead.current?.then(position) ?? position();
+  }, [applyPendingRestoreTime]);
+  const { starting, playOrCancel } = useVideoStart({
+    videoRef, url, autoPlay: autoPlay && !resumingPlayer && !inspectingMark.current,
+    locating: Boolean(mark || episodeMark), beginPlaybackTask, prepare: preparePlayback, onStart: markPlaybackInteracted,
+  });
 
   useEffect(() => {
     const video = videoRef.current;
@@ -930,15 +946,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     cancelPictureClick();
     const video = videoRef.current;
     if (!video) return;
-    markPlaybackInteracted();
-    if (video.paused) {
-      video.play().catch((error) => {
-        runtimeLogger.error('failed to start video playback:', error);
-      });
-    } else {
+    if (video.paused) playOrCancel();
+    else {
+      markPlaybackInteracted();
       video.pause();
     }
-  }, [cancelPictureClick, markPlaybackInteracted]);
+  }, [cancelPictureClick, markPlaybackInteracted, playOrCancel]);
 
   const restoreVideoInline = useCallback(() => {
     const host = videoHostRef.current;
@@ -959,18 +972,34 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     });
   }, [activity, fileName, libraryId, nodeId, tabId, coverNodeId, videoElementKey]);
 
-  const requestFloatingVideo = useCallback(() => {
-    markPlaybackInteracted();
+  const floatingRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    floatingRequest.current?.abort();
+    floatingRequest.current = null;
+  }, [url, mark, episodeMark]);
+
+  const requestFloatingVideo = useCallback(async () => {
+    if (floatingRequest.current || mark || episodeMark) return;
     const floatingState = floatingVideoService.getState();
-    if (floatingState.key !== videoElementKey) {
-      restoreVideoInline();
-    } else if (floatingState.hostMode !== 'inline') {
+    if (floatingState.key === videoElementKey && floatingState.hostMode !== 'inline') {
       restoreVideoInline();
       return;
     }
+    const request = new AbortController();
+    floatingRequest.current = request;
     const finish = beginPlaybackTask();
-    void floatingVideoService.requestSystemFloating().finally(finish);
-  }, [beginPlaybackTask, markPlaybackInteracted, restoreVideoInline, videoElementKey]);
+    try {
+      const waiting = preparePlayback(request.signal);
+      if (waiting) await waiting;
+      if (request.signal.aborted) return;
+      markPlaybackInteracted();
+      if (floatingVideoService.getState().key !== videoElementKey) restoreVideoInline();
+      await floatingVideoService.requestSystemFloating();
+    } finally {
+      if (floatingRequest.current === request) floatingRequest.current = null;
+      finish();
+    }
+  }, [beginPlaybackTask, episodeMark, mark, markPlaybackInteracted, preparePlayback, restoreVideoInline, videoElementKey]);
 
   const seekBy = useCallback((delta: number) => {
     const video = videoRef.current;
@@ -1062,7 +1091,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           replaceTabId: tabId,
           videoCoverNodeId: item.coverNodeId ?? sourcePlaylist?.coverNodeId,
           videoSubtitleSources: nextSubtitleSources,
-          videoPlaylist: nextPlaylist,
+          videoPlaylist: nextPlaylist ? { ...nextPlaylist, openedFromCollection: false } : undefined,
           videoAutoPlay: !locating,
           videoTransitionRatio: locating ? undefined : videoTransitionRatio,
         },
@@ -1488,7 +1517,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
                   <MediaPlaybackControls
                     className="center-controls"
-                    playing={isPlaying}
+                    playing={isPlaying || starting}
                     onToggle={togglePlay}
                     onBack={() => seekBy(-SEEK_SECONDS)}
                     onForward={() => seekBy(SEEK_SECONDS)}
@@ -1604,7 +1633,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   icon={<OutlineIcon name="picture-in-picture" inheritColor />}
                   theme="borderless"
                   type="tertiary"
-                  onClick={requestFloatingVideo}
+                  onClick={() => { void requestFloatingVideo(); }}
                   aria-pressed={isVideoHostedOutsideInline}
                   title={isVideoHostedOutsideInline ? t('media.video.restoreWindow') : t('media.video.openWindow')}
                   aria-label={isVideoHostedOutsideInline ? t('media.video.restoreWindow') : t('media.video.openWindow')}

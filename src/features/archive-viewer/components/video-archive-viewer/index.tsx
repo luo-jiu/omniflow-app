@@ -1,4 +1,5 @@
-import { activityMenuItems, loadActivitySummary } from '@/features/personal-activity';
+import { activityMenuItems } from '@/features/personal-activity';
+import { readVideoSummary, videoResumeTarget } from '@/features/file-viewer/services/video-resume';
 import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
@@ -45,6 +46,7 @@ import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import type {
+  FileViewerTab,
   FileViewerVideoPlaylist,
   FileViewerVideoPlaylistItem,
 } from '@/contexts/file-viewer.context';
@@ -78,6 +80,24 @@ interface VideoArchiveCard {
 // belong to the actual video file, or to the collection for a series.
 function videoWorkId(card: VideoArchiveCard) {
   return card.cardKind === 'collection' ? card.id : card.mediaNodeId;
+}
+
+function findOpenVideo(tabs: readonly FileViewerTab[], libraryId: number, card: VideoArchiveCard) {
+  let folderTab: FileViewerTab | undefined;
+  for (const tab of tabs) {
+    if (tab.libraryId !== libraryId || tab.fileType !== 'video' || !tab.nodeId) continue;
+    const source = tab.videoPlaylist?.source;
+    if (card.cardKind === 'collection') {
+      // A manual episode change keeps the same work but changes the tab ID.
+      if (source?.kind === 'video_archive_collection' && source.libraryId === libraryId && source.nodeId === card.id) return tab;
+    } else if (!source && (tab.videoMediaNodeId ?? tab.nodeId) === card.mediaNodeId) {
+      // A directory can own a tab for its primary file. Prefer the file's own
+      // tab if both are open, but never take over an episode in a playlist.
+      if (tab.nodeId === card.mediaNodeId) return tab;
+      folderTab ??= tab;
+    }
+  }
+  return folderTab;
 }
 
 interface VideoArchiveViewerProps {
@@ -292,7 +312,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const { locale, t, translate } = useLiveI18n();
   const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
-  const { closeTabByNodeId, setFileUrl } = useFileViewer();
+  const { activateTab, closeTabByNodeId, setFileUrl, tabs = [] } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 275,
     gridGap: 12,
@@ -364,6 +384,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
+  const openRequest = useRef(0);
   const cardElementMapRef = useRef<Map<number, HTMLElement>>(new Map());
   const cardsRef = useRef(cards);
   const activeRef = useRef(active);
@@ -647,22 +668,22 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   const buildCollectionPlaylist = useCallback(async (
     collectionCard: VideoArchiveCard,
+    current: () => boolean,
   ): Promise<{
     playlist: FileViewerVideoPlaylist;
     firstItem: FileViewerVideoPlaylistItem;
   } | null> => {
     if (!libraryId) return null;
 
-    const generation = requestIdRef.current;
-    const current = () => generation === requestIdRef.current && activeRef.current;
     const [firstPage, summary] = await Promise.all([
       fetchFirstCollectionMediaPage(collectionCard.id, libraryId, current),
-      loadActivitySummary(libraryId, collectionCard.id),
+      readVideoSummary(libraryId, collectionCard.id),
     ]);
     if (!firstPage || !current()) return null;
     let page = firstPage.page;
     const items = firstPage.mediaCards.map(card => toVideoPlaylistItem(card, libraryId));
-    const resumeId = summary?.anchor?.kind === 'video' ? summary.itemId : undefined;
+    const target = videoResumeTarget(summary, collectionCard.id);
+    const resumeId = target?.itemId;
     // Find the real episode even when it moved to another page. Keep the
     // preceding playlist available and never treat a display index as identity.
     while (resumeId && !items.some(item => item.nodeId === resumeId) && page.hasMore) {
@@ -674,7 +695,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       items.push(...sortCollectionMediaCards(next.items).map(card => toVideoPlaylistItem(card, libraryId)));
       page = next;
     }
-    const firstItem = items.find(item => item.nodeId === resumeId) ?? items[0];
+    const firstItem = target && items.find(item => item.nodeId === target.itemId
+      && (!item.durationSeconds || target.seconds < item.durationSeconds)) || items[0];
     if (!firstItem) return null;
     const firstSubtitleSources = await loadVideoPlaylistItemSubtitleSources(firstItem);
     const playlistItems = firstSubtitleSources.length > 0
@@ -692,6 +714,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         title: collectionCard.title,
         coverNodeId: collectionCard.coverNodeId ?? undefined,
         items: playlistItems,
+        openedFromCollection: true,
         total: page.total,
         nextOffset: resolveArchivePageNextOffset(page, 0),
         hasMore: page.hasMore,
@@ -706,16 +729,23 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   }, [libraryId]);
 
   const handleOpenCard = useCallback(async (card: VideoArchiveCard) => {
+    const request = ++openRequest.current;
     setInlinePreviewCardId(null);
     if (!libraryId) {
       Toast.error(translate('files.properties.libraryInvalid'));
       return;
     }
+    const existing = findOpenVideo(tabs, libraryId, card);
+    if (existing) {
+      activateTab(existing.id);
+      return;
+    }
     const generation = requestIdRef.current;
+    const current = () => request === openRequest.current && generation === requestIdRef.current && activeRef.current;
     if (card.cardKind === 'collection') {
       try {
-        const collection = await buildCollectionPlaylist(card);
-        if (generation !== requestIdRef.current || !activeRef.current) return;
+        const collection = await buildCollectionPlaylist(card, current);
+        if (!current()) return;
         if (!collection) {
           Toast.warning(translate('archive.video.collectionEmpty'));
           return;
@@ -725,7 +755,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           collection.firstItem.libraryId,
           LINK_EXPIRY_MINUTES,
         );
-        if (generation !== requestIdRef.current || !activeRef.current) return;
+        if (!current()) return;
         if (!nextUrl) {
           Toast.error(translate('archive.video.linkMissing'));
           return;
@@ -751,7 +781,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           },
         );
       } catch (error) {
-        if (generation !== requestIdRef.current || !activeRef.current) return;
+        if (!current()) return;
         runtimeLogger.error('打开视频合集失败:', error);
         Toast.error(localizeApiError(error, translate, translate('archive.video.collectionOpenFailed')));
       }
@@ -763,7 +793,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         getFileLink(media.nodeId, libraryId, LINK_EXPIRY_MINUTES),
         loadVideoPlaylistItemSubtitleSources(media),
       ]);
-      if (generation !== requestIdRef.current || !activeRef.current) return;
+      if (!current()) return;
       if (!nextUrl) {
         Toast.error(translate('archive.video.linkMissing'));
         return;
@@ -787,17 +817,19 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         },
       );
     } catch (error) {
-      if (generation !== requestIdRef.current || !activeRef.current) return;
+      if (!current()) return;
       runtimeLogger.error('打开视频归档卡片失败:', error);
       Toast.error(localizeApiError(error, translate, translate('archive.video.openFailed')));
     }
   }, [
+    activateTab,
     fileName,
     fileUrl,
     folderNodeId,
     buildCollectionPlaylist,
     libraryId,
     setFileUrl,
+    tabs,
     translate,
   ]);
 

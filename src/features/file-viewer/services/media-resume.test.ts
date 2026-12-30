@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadActivitySummary } from '@/features/personal-activity/services/activity-cache';
+import { subscribeActivity } from '@/features/personal-activity/services/changes';
 import { loadMediaResume, validMediaPosition, waitForMediaDuration } from './media-resume';
 
 vi.mock('@/features/personal-activity/services/activity-cache', () => ({ loadActivitySummary: vi.fn() }));
+vi.mock('@/features/personal-activity/services/changes', () => ({ subscribeActivity: vi.fn() }));
 const source = { kind: 'audio' as const, libraryId: 1, workId: 10, itemId: 12 };
 const anchor = { kind: source.kind, seconds: 90 };
 const summary = { workId: 10, itemId: 12, anchor, version: 'v', clearVersion: 0 };
@@ -11,16 +13,42 @@ afterEach(() => { vi.useRealTimers(); });
 it('reads a work by card and a track by parent plus real file, ignoring mismatched projections', async () => {
   vi.mocked(loadActivitySummary).mockResolvedValueOnce(summary);
   expect(await loadMediaResume(source, 'work')).toEqual(anchor);
-  expect(loadActivitySummary).toHaveBeenLastCalledWith(1, 10, undefined);
+  expect(loadActivitySummary).toHaveBeenLastCalledWith(1, 10, undefined, true);
   vi.mocked(loadActivitySummary).mockResolvedValueOnce({ ...summary, workId: 12 });
   expect(await loadMediaResume(source, 'item')).toEqual(anchor);
-  expect(loadActivitySummary).toHaveBeenLastCalledWith(1, 12, 10);
+  expect(loadActivitySummary).toHaveBeenLastCalledWith(1, 12, 10, true);
   vi.mocked(loadActivitySummary).mockResolvedValueOnce(summary);
   expect(await loadMediaResume(source, 'item')).toBeUndefined();
   vi.mocked(loadActivitySummary).mockResolvedValueOnce({ ...summary, itemId: 14 });
   expect(await loadMediaResume(source, 'work')).toBeUndefined();
   vi.mocked(loadActivitySummary).mockResolvedValueOnce(summary);
   expect(await loadMediaResume({ ...source, kind: 'video' }, 'work')).toBeUndefined();
+});
+
+it.each(['clear', 'complete'] as const)('withdraws an automatic seek on %s while waiting for metadata', async action => {
+  const stop = vi.fn();
+  vi.mocked(subscribeActivity).mockReturnValueOnce(stop);
+  vi.mocked(loadActivitySummary).mockResolvedValueOnce({ ...summary, workId: 12 });
+  const pending = new AbortController();
+  const position = await loadMediaResume(source, 'item', pending);
+  const change = vi.mocked(subscribeActivity).mock.lastCall![1];
+  change({ type: 'control', workId: 111, action });
+  change({ type: 'control', workId: 10, action: 'pause' });
+  expect(validMediaPosition(position!, 100)).toBe(true);
+  change({ type: 'control', workId: 10, action });
+  expect(validMediaPosition(position!, 100)).toBe(false);
+  expect(validMediaPosition(anchor, 100)).toBe(true);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it('drops a delayed query after the library is cleared', async () => {
+  const stop = vi.fn();
+  vi.mocked(subscribeActivity).mockReturnValueOnce(stop);
+  vi.mocked(loadActivitySummary).mockResolvedValueOnce(summary);
+  const result = loadMediaResume(source, 'work', new AbortController());
+  vi.mocked(subscribeActivity).mock.lastCall![1]({ type: 'control', action: 'clear' });
+  expect(await result).toBeUndefined();
+  expect(stop).toHaveBeenCalledOnce();
 });
 
 it('allows playback to proceed when a personal summary never arrives', async () => {
