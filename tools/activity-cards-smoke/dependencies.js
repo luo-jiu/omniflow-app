@@ -7,11 +7,19 @@ export const runtimeLogger = console;
 const noop = () => {};
 export { activityMenuItems } from '@/features/personal-activity/controls';
 export { loadActivitySummary } from '@/features/personal-activity/services/activity-store';
+export { useActivityJump, useActivitySummaries } from '@/features/personal-activity/hooks';
+export { consumeActivityJump } from '@/features/personal-activity/services/jump';
+export const ActivityMarkButton = () => null;
+const unexpectedWrite = () => { throw new Error('Unexpected write in gallery grid'); };
+export { unexpectedWrite as prepareReadingActivity, unexpectedWrite as reportActivity,
+  unexpectedWrite as uploadLocalPathAndCreateNode, unexpectedWrite as moveNodesBatch };
+export const floatingVideoService = { getState: () => ({}), subscribe: () => noop, releaseForTab: noop };
 export const useFileViewer = () => ({ setFileUrl: (url, name, fileType, nodeId, options) => {
   window.opened = { url, name, fileType, nodeId, ...options };
 } });
 const waitForInitialRestore = async () => 'none';
-export const useViewerSession = () => ({ capture: noop, waitForInitialRestore });
+export const useViewerSession = () => ({ capture: noop, notifyRetentionChanged: noop, markInteracted: noop, waitForInitialRestore });
+export const useImageFileLabelMenu = () => noop;
 export const useFileLabelMenuItems = () => noop, usePrefetchFileLabelMenu = () => noop;
 export const useArchiveCardRename = () => ({}), useArchiveTrashConfirmation = () => noop;
 export const useLibraryDownload = () => noop, useNodePropertiesOverlay = () => ({});
@@ -29,11 +37,12 @@ const colors = ['#d65654', '#4f81ce', '#2d9d78'];
 const labels = colors.map((color, i) => ({ id: 51 + i, color, name: 'Label ' + i }));
 const badgesByNode = { get: id => {
   if (id >= 58000) throw new Error('Expected file labels for the displayed folder');
+  if (id >= 9300 && id < 9321 && id % 3 !== 2) return [];
   return labels.slice(0, (id % 5) || 3);
 } };
 export const useViewerFileLabelBadges = () => ({ containerRef: noop, badgesByNode });
 
-export const counts = { galleryPages: [], details: 0, pages: 0, tags: 0, thumbnails: 0, batches: [] };
+export const counts = { galleryPages: [], details: 0, pages: 0, tags: 0, thumbnails: 0, batches: [], childQueries: 0 };
 const delay = () => new Promise(resolve => setTimeout(resolve, 10));
 export async function fetchTags() { counts.tags++; await delay(); return []; }
 export async function fetchNodeDetailById(id) {
@@ -46,6 +55,14 @@ export async function fetchArchiveCardsPage(params) {
   if (params.builtInType === 'GALLERY') counts.galleryPages.push([params.offset, params.limit]);
   await delay();
   return cardsPage(params);
+}
+export async function getChildrenByNodeId(nodeId, libraryId) {
+  if (libraryId !== 602 || nodeId !== 38003) throw new Error('Unexpected child request: ' + nodeId);
+  await delay();
+  return Array.from({ length: 21 }, (_, i) => ({
+    id: 9300 + i, name: '海岸与潮汐 ' + (i + 1), type: 'file',
+    ...(i === 7 ? { ext: 'mp4', mimeType: 'video/mp4' } : { ext: 'png', mimeType: 'image/png' }),
+  }));
 }
 
 const covers = [];
@@ -91,13 +108,14 @@ export async function ipcRequest(url, options) {
   await delay();
   if (url === '/v1/activity/control') return { data: controlFixture(request) };
   if (url !== '/v1/activity/query') throw new Error('Unexpected request: ' + url);
+  if (request.workIds.some(id => id >= 9300 && id < 9321)) counts.childQueries++;
   counts.batches.push(request.workIds.length);
   return { data: queryFixture(request) };
 }
 
 export async function queryLibraryNames(libraryId, name) {
   if (libraryId !== 602 || name !== '雨夜') throw new Error('Unexpected search scope');
-  return { entries: items.slice(0, 5).map(({ id, name }) => ({
+  return { entries: items.slice(0, 6).map(({ id, name }) => ({
     id, name, type: 'dir', builtInType: 'ASMR', path: '/测试/雨夜/' + name,
   })) };
 }

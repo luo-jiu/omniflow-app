@@ -27,14 +27,15 @@ function card(item, type, nested) {
     return { ...item, id, mediaNodeId: 58000 + item.sortOrder, durationSeconds: 2200 };
   }
   if (type === 'GALLERY') {
+    if (i === 4) return { ...item, id, coverNodeId: undefined, imageCount: 0, videoCount: 1 };
     const album = [2, 5].includes(i) ? { ...collection, albumCount: 19 }
-      : i === 1 ? { imageCount: 20, videoCount: 1 } : { imageCount: 24, videoCount: 0 };
+      : [1, 3].includes(i) ? { imageCount: 20, videoCount: 1 } : { imageCount: 24, videoCount: 0 };
     return { ...item, id, ...album, coverNode: {
       id: item.coverNodeId, name: 'cover.png', type: 'file', ext: 'png', mimeType: 'image/png', fileSize: 4217,
     } };
   }
   return { ...item, ...[
-    { trackCount: 8, durationSeconds: 3820 }, { trackCount: 1 }, { trackCount: 2 }, { trackCount: 6, durationSeconds: 3240 },
+    { trackCount: 8, durationSeconds: 3820 }, { trackCount: 4 }, { trackCount: 2 }, { trackCount: 6, durationSeconds: 3240 },
     { trackCount: 150 }, { trackCount: 1 }, { trackCount: 1 }, { trackCount: 4 },
     { trackCount: 8 }, { trackCount: 1 }, { trackCount: 7 }, {},
   ][i] };
@@ -57,6 +58,8 @@ function activity(workId) {
   const itemId = 100000 + workId;
   if (workId >= 58000) {
     if ([1, 4, 5].includes(i)) throw new Error('Unexpected episode lookup');
+    if (i === 6) return { itemId: workId, trialSeconds: 9, anchor: { kind: 'video', seconds: 83 } };
+    if (i === 7) return { trialSeconds: 9 };
     return i === 0 ? { itemId: workId, anchor: { kind: 'video', seconds: 1122 } } : i === 2 ? finished : null;
   }
   if (workId >= 48000) {
@@ -84,7 +87,8 @@ function activity(workId) {
   }
   if (i === 4) return { itemId, anchor: { kind: 'audio', index: 123, seconds: 45296 }, touched: 123, totalItems: 150 };
   if (i % 4 === 0) return { itemId, anchor: { kind: 'audio', index: 3, seconds: 756 }, touched: 3, totalItems: 8 };
-  if (i % 4 === 1) return { trialSeconds: 12 };
+  if (i === 1) return { itemId, trialSeconds: 9, anchor: { kind: 'audio', index: 2, seconds: 83 }, touched: 1, totalItems: 4 };
+  if (i % 4 === 1) return { trialSeconds: 9 };
   if (i === 2) return { completed: true, completedItems: 2, totalItems: 2, touched: 2 };
   if (i === 6) return { completed: true, completedItems: 1, totalItems: 1, plays: 6 };
   if (i === 10) return { ...finished, totalItems: 7 };

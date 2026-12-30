@@ -8,7 +8,7 @@ const { app, BrowserWindow, session } = require('electron');
 
 assert.equal(process.env.OMNIFLOW_GUI_FIXTURE_DEPTH, '1');
 const output = process.env.ACTIVITY_OUTPUT;
-assert.ok(path.isAbsolute(output) && path.basename(path.dirname(output)) === 'omniflow-app' && path.basename(output) === 'archive-round2');
+assert.ok(path.isAbsolute(output) && path.basename(path.dirname(output)) === 'omniflow-app' && path.basename(output) === 'archive-personal-reopen');
 const log = message => appendFileSync(path.join(output, 'run.log'), message + '\n');
 writeFileSync(path.join(output, 'run.log'), '');
 app.whenReady().then(async () => {
@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
     log('Layout ' + key);
     const first = await layout(...args);
     await capture(key);
-    const limit = key === 'comic-mixed' ? 8 : key.startsWith('comic') ? 7 : 6;
+    const limit = key === 'comic-mixed' || key.startsWith('video') ? 8 : key.startsWith('comic') ? 7 : 6;
     report.layouts[key] = { ...first, rows: await js('inspectCards(' + limit + ')') };
     if (['comic-minimum', 'comic-minimum-zh', 'gallery-minimum', 'gallery-narrow'].includes(key)) {
       const nested = key.startsWith('comic') ? 18006 : 38002;
@@ -79,7 +79,11 @@ app.whenReady().then(async () => {
   report.layouts = {};
   await snapshot('comic', 'comic', 1, 1210);
   await snapshot('comic-mixed', 'comic', 1, 1054);
-  report.collection = await open(18001);
+  report.defaultChapter = await open(18001);
+  report.newCollection = await open(18005);
+  await click(card(18001), 'right');
+  await click('[role=menuitem]', 'left', '浏览章节');
+  report.collection = await js('window.opened');
   await js('window.collection = window.opened');
   await js(`document.querySelector('${card(18006)}').scrollIntoView({ block: 'center' })`);
   await wait(140);
@@ -98,6 +102,17 @@ app.whenReady().then(async () => {
       await snapshot('gallery-minimum', viewer, 1, 320, 'en-US', true);
       report.galleryPaging = await js('nextGalleryPage()');
       await capture('gallery-next');
+      win.setContentSize(1210, 860);
+      report.galleryGrids = {};
+      for (const [name, locale] of [['gallery-grid', 'zh-CN'], ['gallery-grid-en', 'en-US']]) {
+        log('Layout ' + name);
+        await js(`showGalleryGrid('${locale}')`);
+        wc.sendInputEvent({ type: 'mouseMove', x: 85, y: 90 });
+        await wait(140);
+        await capture(name);
+        report.galleryGrids[name] = await js('galleryGridState()');
+        save();
+      }
       continue;
     }
     await snapshot(viewer + '-compact', viewer, 0, 802);
@@ -126,7 +141,9 @@ app.whenReady().then(async () => {
   })`);
   const wide = await searchRows();
   assert.deepEqual(wide[0], { text: '第 3 轨 · 12:36', dots: true, below: false });
-  assert.equal(wide[1].text, '');
+  assert.equal(wide[1].text, '第 2 轨 · 01:23');
+  assert.equal(wide[3].text, '');
+  assert.equal(wide[5].text, '');
   win.setContentSize(360, 710);
   await new Promise(resolve => setTimeout(resolve, 200));
   const narrow = await searchRows();
@@ -153,12 +170,18 @@ app.whenReady().then(async () => {
     await click(card(id), 'right');
     await click('[role=menuitem]', 'left', '清除我的使用记录');
     if (id === 18001) await capture('clear-confirm');
+    // Never mistake the preceding operation's toast for the new confirmation.
+    for (let i = 0; i < 35 && await js('!!document.querySelector(".semi-toast")'); i++) await wait(100);
+    assert.equal(await js('document.querySelectorAll(".semi-toast").length'), 0);
     await click('.app-compact-confirm button', 'left', '清除');
     await wait(180);
     report.clears ??= [];
     const rows = await js('inspectCards(2)');
-    report.clears.push({ id, row: rows.find(row => row.id === id), controls: await js('window.controls') });
+    const feedback = await js(`[...document.querySelectorAll('.semi-toast')].filter(el =>
+      el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map(el => el.innerText.trim())`);
+    report.clears.push({ id, row: rows.find(row => row.id === id), controls: await js('window.controls'), feedback });
     await capture('cleared-' + id);
+    if (id === 18001) report.afterClear = await open(id);
     save();
   }
   await layout('chapters', 1, 1210);

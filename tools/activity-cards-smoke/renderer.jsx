@@ -9,10 +9,11 @@ import { I18nProvider } from '@/shared/i18n/react';
 import Archive from '@/features/archive-viewer/components/asmr-archive-viewer';
 import Comic from '@/features/archive-viewer/components/comic-archive-viewer';
 import Gallery from '@/features/archive-viewer/components/gallery-archive-viewer';
+import GalleryGrid from '@/features/file-viewer/components/gallery-viewer';
 import Video from '@/features/archive-viewer/components/video-archive-viewer';
 import { counts, prepareCovers } from './dependencies';
 import { controls } from './fixtures';
-import { inspectCard } from './visibility';
+import { inspectCard, inspectThumbnail, titleElement } from './visibility';
 
 const root = document.querySelector('#root');
 const app = createRoot(root);
@@ -22,13 +23,15 @@ const cards = () => [...document.querySelectorAll('.archive-card,.gallery-album-
 const viewport = () => document.querySelector('.table-surface,.gallery-archive-surface');
 function render(mode, locale, Viewer = Archive, folder = 1700) {
   const theme = resolveAppearanceTheme({ mode });
+  document.body.setAttribute('theme-mode', mode);
   for (const [key, value] of Object.entries({ ...theme.cssVariables, ...toSemiThemeVariables(theme) })) {
-    document.documentElement.style.setProperty(key, value);
+    document.body.style.setProperty(key, value);
   }
   app.render(<I18nProvider locale={locale}>
     <LibraryWorkspaceControlsContext.Provider value={{ archiveViewToolbarHost: toolbar }}>
       <Viewer key={folder} accountScope="user:1001" contentRevision={null} folderNodeId={folder}
-        fileName={folder === 1700 ? 'Archive' : '漫画合集'} returnTarget={folder === 1700 ? null : window.collection?.returnTarget} libraryId={602}
+        fileName={folder === 1700 ? 'Archive' : folder === 38003 ? '海岸与潮汐' : '漫画合集'}
+        returnTarget={folder === 18001 ? window.collection?.returnTarget : null} libraryId={602}
         fileUrl="fixture://archive" tabId="activity-fixture" />
     </LibraryWorkspaceControlsContext.Provider>
   </I18nProvider>);
@@ -37,7 +40,7 @@ function inspect() {
   const rows = cards().slice(0, 12);
   const first = rows[0];
   const status = first.querySelector('.card-activity');
-  const title = first.querySelector('.card-title,.file-label-card-title');
+  const title = titleElement(first);
   const labels = first.querySelector('[data-file-label-dots]');
   const box = node => node.getBoundingClientRect();
   const visible = rows.filter(card => box(card).bottom <= innerHeight);
@@ -45,7 +48,7 @@ function inspect() {
     facts: rows.map(card => card.querySelector('.card-facts')?.innerText),
     details: rows.map(card => card.querySelector('.card-detail')?.textContent),
     header: document.querySelector('.archive-position-head')?.textContent,
-    titles: [...new Set(visible.map(card => Math.round(box(card.querySelector('.card-title,.file-label-card-title')).y - box(card).y)))],
+    titles: [...new Set(visible.map(card => Math.round(box(titleElement(card)).y - box(card).y)))],
     visible: visible.length, states: rows.slice(0, 4).map(card => card.querySelector('.card-activity')?.textContent),
     containsLabels: !!labels && box(labels).right <= box(first).right,
     positionBelow: !!status && box(status).top >= box(title).bottom - 1,
@@ -88,6 +91,21 @@ window.nextGalleryPage = async () => {
   return { pageRequests: counts.galleryPages, count: ids.length, unique: new Set(ids).size };
 };
 window.controls = controls;
+window.showGalleryGrid = async locale => {
+  render(locale === 'en-US' ? 'light' : 'dark', locale, GalleryGrid, 38003);
+  const start = performance.now();
+  for (;;) {
+    await frame();
+    const tiles = [...document.querySelectorAll('.gallery-card:not([hidden])')];
+    if (tiles.length === 21 && tiles.every(tile => tile.querySelector('img')?.naturalWidth || tile.querySelector('.gallery-thumb.video .app-outline-icon'))) break;
+    if (performance.now() - start > 4000) throw new Error('Missing thumbnails: ' + root.innerText.slice(0, 180));
+  }
+  await new Promise(resolve => setTimeout(resolve, 250));
+};
+window.galleryGridState = () => ({
+  childQueries: counts.childQueries,
+  tiles: [...document.querySelectorAll('.gallery-card:not([hidden])')].map(inspectThumbnail),
+});
 window.layout = async ({ mode, viewer, locale, theme, minimum }) => {
   if (viewport()) viewport().scrollTop = 0;
   render(theme, locale, { audio: Archive, comic: Comic, chapters: Comic, video: Video, gallery: Gallery }[viewer],

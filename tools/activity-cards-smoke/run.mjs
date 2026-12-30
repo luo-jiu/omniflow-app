@@ -13,7 +13,7 @@ import { assertNodeSupervisor, runFixture } from '../computer-use/safe-fixture-l
 assertNodeSupervisor();
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
-const output = join(homedir(), '.cache/omniflow-dev/validation/omniflow-app/archive-round2');
+const output = join(homedir(), '.cache/omniflow-dev/validation/omniflow-app/archive-personal-reopen');
 const layoutsOnly = process.argv[2] === '--layouts';
 const baseline = (layoutsOnly ? undefined : process.argv[2]) ?? 'd152c548';
 assert.match(baseline, /^[a-f0-9]{7,40}$/);
@@ -29,6 +29,7 @@ for (const revision of (layoutsOnly ? ['after'] : ['before', 'after'])) {
     plugins: [{
       name: 'archive-fixture',
       setup(builder) {
+        builder.onResolve({ filter: /\/floating-video\.service$/ }, () => ({ path: join(here, 'dependencies.js') }));
         builder.onResolve({ filter: /^(?:@\/.*\/(?:tag\.api|file\.api|gallery-thumbnail\.api|ipcRequest|useFileViewer|session|auth|api|useLibraryDownload|useNodePropertiesOverlay|useViewerFileLabelBadges|useFileLabelMenuItems|node-deletion|useArchiveTrashConfirmation|runtimeLogger|localize-api-error|useArchiveCardRename|file-content-events|file-node-icon|video-subtitle-sources|file-label-results\.api|video-duration-observations|personal-activity))$/ },
           () => ({ path: join(here, 'dependencies.js') }));
         if (revision === 'before') {

@@ -2,9 +2,21 @@
 
 在桌面端目录运行 `node tools/activity-cards-smoke/run.mjs`，可追加 Git 提交短哈希更换对照版本，默认用开发前的 `d152c548`。只检查当前布局与交互可运行 `node tools/activity-cards-smoke/run.mjs --layouts`。脚本用现有安全启动器运行隔离 Electron 窗口，在虚构资料库中渲染真实归档组件、右键回退菜单、确认框和搜索框。服务请求使用内存样例，窗口禁止访问外网，未登录或连接真实资料库。
 
-结果保存在 `~/.cache/omniflow-dev/validation/omniflow-app/archive-round2/`。默认运行生成 `report.json`，仅检查布局时写入 `layouts.json`。两种方式共用截图文件名，失败时可查看同目录的 `run.log`。此前 `activity-cards/` 下的历史对照结果保留。
+结果保存在 `~/.cache/omniflow-dev/validation/omniflow-app/archive-personal-reopen/`。默认运行生成 `report.json`，仅检查布局时写入 `layouts.json`。两种方式共用截图文件名，失败时可查看同目录的 `run.log`。此前 `activity-cards/` 和 `archive-round2/` 下的历史对照结果保留。
 
-## 第二轮卡片与交互复测
+## 重新打开、媒体位置与图集
+
+当前 `--layouts` 在 46 组归档布局中检查 309 张卡片，另检查中英文相册内部网格各 21 项。截图中彩色封面的数字和圆环由样例绘制，便于辨认顺序与裁切。
+
+- 在 `video.png` 中，第 1 张显示普通续播位置 18:42，第 7 张仅播放 9 秒，实际停在 01:23，第 8 张只有旧时长，显示「看过」。在 `audio.png` 中，第 2 张显示第 2 轨 01:23，第 6 张显示「听过」。对应的英文截图为 `video-en.png` 和 `audio-en.png`。普通视频卡片检查圆角播放图标，列表和紧凑图标只核对进度文字。搜索结果只显示有效位置。
+- `gallery.png` 和 `gallery-en.png` 检查封面下的单行相册名、子归档徽章及色点。混合相册的「第 8 项 · 01:23」及数量保留在悬停提示和辅助描述中。封面上没有文字。第 5 张只有视频且无封面，与内部网格使用同一圆角播放图标。滚动分页后检查 ID 唯一性。
+- `gallery-grid.png` 和 `gallery-grid-en.png` 使用真实图集查看器渲染 20 张图片和 1 个视频占位。逐张检查图片已绘制、没有可见文字、文件名提示与辅助名称一致、标签色点按需出现。视频靠图标和本地化辅助描述识别。网格不读取子项个人摘要。
+- 漫画合集用回车恢复第 4 话，右键「浏览章节」进入合集，未读合集和清除后的合集直接进入章节列表。检查返回链和右键「继续阅读上次章节」打开的实际章节。
+- 五次右键清除分别检查操作前一条提示已经消失、本次成功提示可见、作品信息与色点保留，且个人进度移除。见 `cleared-18001.png`（漫画合集）、`cleared-18000.png`（单本）、`cleared-28000.png`（视频）、`cleared-38000.png`（图集）和 `cleared-8000.png`（ASMR）。
+
+验收范围为隔离 Electron 窗口中的真实组件与应用内回退菜单。进度、目录、标签和缩略图使用内存样例。未连接真实服务或系统原生菜单，未验证跨窗、系统读屏和真实媒体播放。
+
+## 第二轮卡片与交互复测（历史记录）
 
 [分页和摘要样例](fixtures.js)按 Go 服务的 [ArchiveCardItem](../../../omniflow-go/internal/usecase/node_archive.go) 与 [Summary](../../../omniflow-go/internal/domain/activity/types.go) 构造。漫画合集返回章节数和候选封面，章节返回页数及话号。直接章节有 `anchor.index`，跨层章节按 `sourceWorkName` 显示路径。视频文件夹的色点使用目录 ID，进度与清除绑定实际媒体 ID。图集使用归档分页，子归档只有相册总数时省略图片与视频计数。
 
