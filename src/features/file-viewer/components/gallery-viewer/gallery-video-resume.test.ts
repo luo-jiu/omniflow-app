@@ -3,7 +3,8 @@ import { restoreGalleryVideo, type GalleryVideoSelection } from './gallery-video
 
 function mount(play = false) {
   const video = Object.assign(new EventTarget(), { currentTime: 0, duration: NaN, paused: true, play: vi.fn(async () => {}) });
-  const selection = { id: 7, play, position: Promise.resolve({ seconds: 3.25 }) };
+  const selection = { id: 7, play, position: (pending: AbortController) =>
+    Promise.resolve({ seconds: 3.25, resumeSignal: pending.signal }) };
   const pending: { current: GalleryVideoSelection | undefined } = { current: selection };
   const cancel = restoreGalleryVideo(video as unknown as HTMLVideoElement, selection, pending);
   return { video, pending, cancel };

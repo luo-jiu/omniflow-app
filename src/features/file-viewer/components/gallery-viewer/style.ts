@@ -1,4 +1,3 @@
-import { imageActivityStyles } from '@/features/archive-viewer/components/archive-activity-styles';
 import styled from 'styled-components';
 import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
@@ -66,7 +65,6 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-card {
-    ${imageActivityStyles}
     overflow: hidden;
     position: relative;
     align-self: start;
@@ -112,28 +110,14 @@ export const GalleryViewerWrapper = styled.div`
 
   .gallery-thumb {
     position: relative;
+    display: grid;
+    place-items: center;
     width: 100%;
     aspect-ratio: 1 / 1;
     overflow: hidden;
     border-radius: var(--app-radius-small);
-    background:
-      linear-gradient(135deg, rgba(65, 169, 255, 0.16), rgba(67, 207, 124, 0.14)),
-      var(--semi-color-fill-0);
-    box-shadow: inset 0 0 0 1px var(--semi-color-border);
-  }
-
-  .gallery-thumb::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.34), transparent 32%);
-    filter: blur(12px);
-    opacity: 0.75;
-    transition: opacity 0.2s ease;
-  }
-
-  .gallery-thumb.loaded::before {
-    opacity: 0;
+    background: var(--semi-color-fill-0);
+    color: var(--app-text-secondary);
   }
 
   .gallery-thumb img {
@@ -161,25 +145,13 @@ export const GalleryViewerWrapper = styled.div`
     color: var(--app-text-secondary);
   }
 
-  .gallery-card:is(:hover, :focus-visible) .gallery-thumb-retry {
+  .gallery-card:is(:hover, :focus-visible) :is(.gallery-thumb-retry, .gallery-thumb.video) {
     color: var(--app-text);
   }
 
-  .gallery-thumb.video {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background:
-      linear-gradient(135deg, rgba(45, 170, 220, 0.2), rgba(240, 120, 72, 0.12)),
-      var(--semi-color-fill-0);
-  }
-
-  .video-thumb-mark {
-    position: relative;
-    z-index: 1;
-    color: color-mix(in srgb, var(--semi-color-info) 78%, var(--semi-color-warning) 22%);
+  .gallery-thumb-format {
     font-size: 12px;
-    font-weight: 800;
+    font-weight: 600;
   }
 
   .gallery-detail {

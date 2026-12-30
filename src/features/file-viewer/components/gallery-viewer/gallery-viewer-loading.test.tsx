@@ -7,11 +7,16 @@ import type { AppLocale } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
 import GalleryViewer from './index';
 
-const { batchGetFileLinks, fetchGalleryThumbnail } = vi.hoisted(() => ({
+const { batchGetFileLinks, fetchGalleryThumbnail, useActivitySummaries } = vi.hoisted(() => ({
   batchGetFileLinks: vi.fn(),
   fetchGalleryThumbnail: vi.fn(),
+  useActivitySummaries: vi.fn(() => new Map()),
 }));
 
+vi.mock('@/features/personal-activity/hooks', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/personal-activity/hooks')>(),
+  useActivitySummaries,
+}));
 vi.mock('@douyinfe/semi-ui', () => ({
   Button: (props: ComponentProps<'button'>) => <button {...props} />,
   Modal: () => null,
@@ -123,6 +128,7 @@ beforeEach(async () => {
     new Map(nodeIds.map(id => [id, imageUrl(id)]))
   ));
   fetchGalleryThumbnail.mockReset().mockResolvedValue(null);
+  useActivitySummaries.mockClear();
   vi.stubGlobal('ResizeObserver', class {
     observe = vi.fn();
     disconnect = vi.fn();
@@ -150,6 +156,16 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => viewer?.unmount());
   vi.unstubAllGlobals();
+});
+
+it('shows the image without a caption and never requests item summaries while scrolling', async () => {
+  const card = viewer.root.findByProps({ className: 'gallery-card', title: imageName });
+  expect(card.props['aria-label']).toBe(imageName);
+  expect(card.findByType('img').props.alt).toBe(imageName);
+  expect(card.findAllByType('span')).toHaveLength(1);
+  await scrollTo(2500);
+  expect(viewer.root.findAllByProps({ className: 'card-meta' })).toHaveLength(0);
+  expect(useActivitySummaries).not.toHaveBeenCalled();
 });
 
 it('remeasures the same grid in the detached window, through split resizing and after docking', async () => {

@@ -92,15 +92,6 @@ const outerGridStyles = css`
   }
 `;
 
-export const imageActivityStyles = css`
-  ${activityLineStyles}
-  ${outerGridStyles}
-  .card-meta {
-    ${gridCaptionStyles}
-    ${gradientCaptionStyles}
-  }
-`;
-
 export const archiveActivityStyles = css`
   ${activityLineStyles}
   &[data-view-mode='grid'] {

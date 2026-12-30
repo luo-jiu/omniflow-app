@@ -4,6 +4,7 @@ import type { ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { fetchArchiveCardsPage } from '@/features/file-explorer/services/file.api';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { getTranslator } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
 import type { GalleryArchiveViewerSessionSnapshot } from './gallery-archive-viewer-session';
@@ -20,6 +21,9 @@ vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ setFileUrl: mocks.open }) }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: mocks.session }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({ fetchArchiveCardsPage: vi.fn() }));
+vi.mock('@/features/archive-viewer/hooks/useArchiveCoverThumbnails', () => ({
+  useArchiveCoverThumbnails: () => ({ getCover: (id?: number) => id ? { url: 'thumb:' + id } : undefined }),
+}));
 vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: vi.fn() }));
 vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({ useLibraryDownload: () => vi.fn() }));
 vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
@@ -45,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('renders independent facts, positions, color dots and archive controls and restores a later page by ID', async () => {
+it('keeps covers clear, exposes positions in descriptions and preserves archive controls and scroll restoration', async () => {
   const viewport = Object.assign(new EventTarget(), { scrollTop: 0, scrollHeight: 5000, clientHeight: 200 });
   const frames = new Set<FrameRequestCallback>();
   vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => { frames.add(frame); return frame; });
@@ -54,9 +58,9 @@ it('renders independent facts, positions, color dots and archive controls and re
     total: 48, offset, limit: 24, hasMore: offset === 0,
     items: Array.from({ length: 24 }, (_, index) => {
       const id = offset + index + 1;
-      return id === 2
-        ? { id, cardKind: 'collection', name: '夏日', albumCount: 4 }
-        : { id, cardKind: 'media', name: '旅途 ' + id, imageCount: 9, videoCount: 1 };
+      if (id === 2) return { id, cardKind: 'collection', name: '夏日', albumCount: 4 };
+      if (id === 4) return { id, cardKind: 'media', name: '短片', imageCount: 0, videoCount: 2 };
+      return { id, cardKind: 'media', name: '旅途 ' + id, imageCount: 9, videoCount: 1, coverNodeId: id + 100 };
     }),
   }));
   await act(async () => {
@@ -72,14 +76,21 @@ it('renders independent facts, positions, color dots and archive controls and re
   expect(read).toHaveBeenCalledTimes(1);
   const cards = view.root.findAllByProps({ className: 'gallery-album-card' });
   expect(cards).toHaveLength(24);
-  expect(cards[0].findByProps({ className: 'card-activity' }).props.title).toContain('01:31');
+  expect(view.root.findAllByProps({ className: 'card-meta' })).toHaveLength(0);
+  const cover = cards[0].findByProps({ className: 'gallery-album-stack' });
+  expect(cover.findByType('img').props.src).toBe('thumb:101');
+  expect(cover.findAllByType('span').map(span => span.props.className)).toEqual(['gallery-album-stack', 'gallery-album-cover']);
+  const caption = cards[0].findByProps({ className: 'gallery-album-caption' });
+  expect(caption.findByProps({ className: 'gallery-album-title' }).children).toEqual(['旅途 1']);
+  expect(caption.findByProps({ role: 'img' }).props['aria-label']).toContain('喜欢');
+  expect(cards[0].props['aria-description']).toContain('第 8 项 · 01:31');
+  expect(cards[0].props.title).toBe('旅途 1 · ' + cards[0].props['aria-description']);
   expect(cards[0].props.title).not.toContain('集');
-  expect(cards[0].findByProps({ role: 'img' }).props['aria-label']).toContain('喜欢');
-  expect(cards[1].findByProps({ className: 'card-source' }).children).toContain('海滩');
-  expect(cards[1].findByProps({ className: 'card-position' }).children).toContain('第 3 张');
-  expect(cards[1].findByProps({ className: 'card-facts' }).children).toContain('4 个相册');
-  expect(cards[2].findByProps({ className: 'card-activity' }).props['data-status']).toBe('none');
-  expect(cards[2].findByProps({ className: 'card-facts' }).children).toContain('9 图片 · 1 视频');
+  const collection = cards[1].findByProps({ className: 'gallery-album-caption' });
+  expect(collection.findByProps({ className: 'gallery-album-badge' }).children).toEqual(['归档']);
+  expect(cards[1].props['aria-description']).toContain('海滩 · 第 3 张 · 4 个相册');
+  expect(cards[2].props['aria-description']).toBe('9 图片 · 1 视频');
+  expect(cards[3].findByType(OutlineIcon).props.name).toBe('play');
   for (const card of cards.slice(0, 2)) {
     act(() => card.props.onContextMenu({}));
     const menu = mocks.menu.mock.lastCall![1] as ViewerMenuItem[];

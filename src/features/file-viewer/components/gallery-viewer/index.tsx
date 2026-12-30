@@ -1,7 +1,6 @@
-import { ActivityMarkButton, formatActivity, useActivitySummaries } from '@/features/personal-activity';
+import { ActivityMarkButton } from '@/features/personal-activity';
 import { loadMediaResume, validMediaPosition } from '../../services/media-resume';
 import { restoreGalleryVideo, type GalleryVideoSelection } from './gallery-video-resume';
-import { ArchiveActivity } from '@/features/archive-viewer/components/ArchiveActivity';
 import { useReadingActivity, inReadingViewport } from '../../hooks/useReadingActivity';
 import { ImageMarkButton } from '../ImageMarkButton';
 import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
@@ -249,7 +248,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
-  const { locale, t, translate } = useLiveI18n();
+  const { t, translate } = useLiveI18n();
   const { registerGalleryGridReturn } = useLibraryWorkspaceControls();
   const title = useMemo(() => normalizeGalleryTitle(fileName), [fileName]);
   const galleryScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
@@ -1076,7 +1075,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     markInteracted();
     manualVideo.current = item.kind === 'video' && libraryId && folderNodeId ? {
       id: item.id, play,
-      position: loadMediaResume({ libraryId, workId: folderNodeId, itemId: item.id, kind: 'video' }, 'item'),
+      position: pending => loadMediaResume({ libraryId, workId: folderNodeId, itemId: item.id, kind: 'video' }, 'item', pending),
     } : undefined;
     selectDetail(index);
   }, [activeItem, folderNodeId, interact, libraryId, markInteracted, selectDetail]);
@@ -1405,9 +1404,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   ), [gridWindow.endIndex, gridWindow.startIndex, items]);
 
   const shouldLoadThumbnails = active && !loading && activeIndex === null && loadedGalleryScopeRef.current === galleryScopeKey;
-  const gridActivity = useActivitySummaries(
-    libraryId, shouldLoadThumbnails ? gridWindowItems.map(item => item.id) : [], folderNodeId ?? undefined,
-  );
   const thumbnailTargetIds = useMemo(() => {
     if (!shouldLoadThumbnails) return [];
     const { startIndex, firstVisibleIndex, afterVisibleIndex, endIndex } = gridWindow;
@@ -1502,12 +1498,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
               {gridCardIndices.map((index) => {
                 const item = items[index];
                 const thumbnail = thumbnails.get(item.id);
-                const summary = gridActivity.get(item.id);
-                // In the album grid the card itself identifies the item. A mixed
-                // gallery index is neither an episode number nor a page in a single image.
-                const activity = formatActivity(summary?.anchor ? {
-                  ...summary, anchor: { ...summary.anchor, index: undefined, page: undefined },
-                } : summary, item.kind, t, locale);
                 const usesOriginal = thumbnail?.status === 'fallback';
                 const url = thumbnail?.status === 'ready' ? thumbnail.url
                   : usesOriginal ? getImageDisplayUrl(item) : '';
@@ -1524,7 +1514,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     data-file-label-node-id={item.id}
                     hidden={index < gridWindow.startIndex || index >= gridWindow.endIndex}
                     aria-label={retryLabel ?? item.title}
-                    aria-description={activity.primary || undefined}
+                    aria-description={item.kind === 'video' ? t('viewer.kind.video') : undefined}
                     aria-busy={thumbnail?.status === 'loading' || attempt?.status === 'requesting' || undefined}
                     onClick={() => {
                       if (thumbnail?.status === 'failed') retryThumbnail(item.id);
@@ -1557,14 +1547,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                           }}
                         />
                       ) : item.kind === 'video' ? (
-                        <span className="video-thumb-mark">VIDEO</span>
+                        <OutlineIcon name="play" variant="rounded" inheritColor />
                       ) : isHeicMediaItem(item) ? (
-                        <span className="video-thumb-mark">HEIC</span>
+                        <span className="gallery-thumb-format">HEIC</span>
                       ) : null}
-                    </span>
-                    <span className="card-meta">
-                      <span className="card-title">{item.title}</span>
-                      <ArchiveActivity activity={activity} kind={item.kind} />
                     </span>
                     <CardFileLabelDots tags={badgesByNode.get(item.id)} />
                   </button>

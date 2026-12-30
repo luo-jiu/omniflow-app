@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { createFileLabelBadgeStore } from '@/features/file-labels/services/file-label-badge-store';
 import { readNodeFileLabelBadges } from '@/features/tag-management/services/tag.api';
 import { LibraryWorkspaceControlsContext, type GalleryGridReturnAction } from '@/contexts/library-workspace-controls.context';
@@ -141,6 +142,10 @@ it('keeps transport streams and excludes TypeScript from the album position orde
   await act(async () => viewer.update(gallery(true, 'zh-CN', 60)));
   const cards = viewer.root.findAllByProps({ className: 'gallery-card' });
   expect(cards.map(card => card.props['data-file-label-node-id'])).toEqual([41, 63]);
+  expect(cards[1].findByType(OutlineIcon).props.name).toBe('play');
+  expect(cards[1].props['aria-description']).toBe('视频');
+  await act(async () => viewer.update(gallery(true, 'en-US', 60)));
+  expect(cards[1].props['aria-description']).toBe('Video');
 });
 
 it('downloads the original HEIC node instead of its displayed PNG preview', async () => {

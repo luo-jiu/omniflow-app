@@ -1,5 +1,4 @@
 import { formatArchiveActivity } from '../format-archive-activity';
-import { ArchiveActivity } from '../ArchiveActivity';
 import { activityMenuItems } from '@/features/personal-activity';
 import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +15,7 @@ import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tre
 import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
-import { CardFileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
@@ -37,6 +36,7 @@ import {
   type GalleryArchiveViewerSessionSnapshot,
 } from './gallery-archive-viewer-session';
 import { galleryWorkDetails, type GalleryArchiveCard } from './gallery-archive-cards';
+import { guardGalleryOpen } from './gallery-open-click';
 import { useGalleryPages } from './use-gallery-pages';
 import { useGalleryCovers } from './use-gallery-covers';
 
@@ -281,10 +281,8 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
           {cards.length > 0 && <div className="gallery-archive-grid">
             {cards.map(card => {
               const cover = coverFor(card.coverNodeId);
-              const summary = summaries.get(card.id);
-              const activity = formatArchiveActivity(summary, 'image', t, locale);
-              const facts = galleryWorkDetails(card, t);
-              const label = [card.title, activity.primary, facts, activity.secondary].filter(Boolean).join(' · ');
+              const activity = formatArchiveActivity(summaries.get(card.id), 'image', t, locale);
+              const description = [activity.primary, galleryWorkDetails(card, t), activity.secondary].filter(Boolean).join(' · ');
               return (
                 <button
                   key={card.id}
@@ -300,11 +298,15 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                       cardElementMapRef.current.delete(card.id);
                     }
                   }}
-                  onClick={() => openCard(card)}
+                  onClick={event => {
+                    guardGalleryOpen(event, card.id);
+                    openCard(card);
+                  }}
                   onPointerEnter={() => prefetchFileLabels(card.id)}
                   onFocus={() => prefetchFileLabels(card.id)}
                   onContextMenu={(event) => openCardContextMenu(event, card)}
-                  title={label}
+                  title={description ? card.title + ' · ' + description : card.title}
+                  aria-description={description || undefined}
                 >
                   <span className="gallery-album-stack">
                     <span className="gallery-album-cover">
@@ -312,19 +314,20 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                         <img key={cover.url} src={cover.url} alt="" loading="lazy" draggable={false} decoding="async" onError={cover.onError} />
                       ) : (
                         <span className="gallery-album-placeholder" aria-hidden="true">
-                          <OutlineIcon name={card.videoCount && !card.imageCount ? 'play' : 'file-image'} inheritColor />
+                          {card.videoCount && !card.imageCount
+                            ? <OutlineIcon name="play" variant="rounded" inheritColor />
+                            : <OutlineIcon name="file-image" inheritColor />}
                         </span>
                       )}
                     </span>
+                  </span>
+                  <span className="gallery-album-caption">
+                    <span className="gallery-album-title">{card.title}</span>
                     {card.cardKind === 'collection' ? (
                       <span className="gallery-album-badge">{t('archive.card.archive')}</span>
                     ) : null}
+                    <FileLabelDots tags={badgesByNode.get(card.id)} />
                   </span>
-                  <span className="card-meta">
-                    <span className="card-title">{card.title}</span>
-                    <ArchiveActivity activity={activity} facts={facts} kind={summary?.anchor?.kind === 'video' ? 'video' : 'image'} />
-                  </span>
-                  <CardFileLabelDots tags={badgesByNode.get(card.id)} />
                 </button>
               );
             })}
