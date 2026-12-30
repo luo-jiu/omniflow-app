@@ -7,12 +7,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resolveStagedMediaOutput, resolveTempImportStagingRoot } from '../stagedFilePolicy';
 import { PublicImageError, stagePublicImage } from './public-image';
 
-const mock = vi.hoisted(() => ({ lookup: vi.fn(), getPath: vi.fn() }));
+const mock = vi.hoisted(() => ({ lookup: vi.fn(), getPath: vi.fn(), interfaces: vi.fn() }));
 vi.mock('electron', () => ({ app: { getPath: mock.getPath } }));
 vi.mock('node:dns', () => ({ lookup: mock.lookup }));
 vi.mock('node:os', async importOriginal => ({
   ...await importOriginal<typeof import('node:os')>(),
-  networkInterfaces: () => ({ eth: [{ address: '8.8.4.4', family: 'IPv4' }] }),
+  networkInterfaces: mock.interfaces,
 }));
 vi.mock('node:http', async importOriginal => {
   const http = await importOriginal<typeof import('node:http')>();
@@ -70,6 +70,7 @@ beforeEach(async () => {
   temp = await mkdtemp(path.join(tmpdir(), 'omniflow-public-image-'));
   abort = new AbortController();
   mock.getPath.mockReturnValue(temp);
+  mock.interfaces.mockReturnValue({ eth: [{ address: '8.8.4.4', family: 'IPv4' }] });
   mock.lookup.mockImplementation((_, __, cb) => cb(null, [{ address: '8.8.8.8' }]));
 });
 
@@ -121,6 +122,98 @@ it.each([
 ] as const)('rejects %s without a request', async (input, code) => {
   await failure(code, input);
   expect(options).toHaveLength(0);
+});
+
+const tunnel = { family: 'IPv4', address: '198.18.0.1', netmask: '255.255.255.252', internal: false };
+const thumbnailIP = '198.18.42.9';
+const thumbnailPath = '/images?q=tbn%3Afixture_1-2&usqp=CAU';
+const thumbnail = 'https://encrypted-tbn0.gstatic.com' + thumbnailPath;
+
+async function blockedThumbnail(input = thumbnail) {
+  image(); // An unintended request should fail the assertion without waiting for a timeout.
+  await failure('blockedSource', input);
+  expect(options).toHaveLength(0);
+}
+
+it.each([0, 1, 2, 3])('pins the anonymous HTTPS thumbnail request for encrypted-tbn%i', async index => {
+  mock.interfaces.mockReturnValue({ utun12: [tunnel] });
+  const host = 'encrypted-tbn' + index + '.gstatic.com';
+  dns(thumbnailIP);
+  image();
+  const result = await stagePublicImage('https://' + host + thumbnailPath + '#fragment', abort.signal);
+  expect(await readFile(result.filePath)).toEqual(png);
+  expect(mock.lookup).toHaveBeenCalledWith(host, { all: true, verbatim: true }, expect.any(Function));
+  expect(options).toMatchObject([{ hostname: thumbnailIP, servername: host, rejectUnauthorized: true, agent: false }]);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain('GET ' + thumbnailPath + ' HTTP/1.1\r\nHost: ' + host + '\r\n');
+  expect(sent[0]).not.toMatch(/fragment|referer|authorization|cookie|origin/iu);
+});
+
+it.each([
+  {}, { en0: [tunnel] }, { utun: [tunnel] }, { utun2: [{ ...tunnel, internal: true }] },
+  { utun2: [{ ...tunnel, netmask: '255.255.255.0' }] },
+  { utun2: [{ ...tunnel, address: '198.19.0.1' }] },
+  { utun2: [tunnel], en0: [{ ...tunnel, address: '198.18.7.1' }] },
+])('blocks thumbnails with absent or ambiguous tunnel interfaces (%#)', async interfaces => {
+  mock.interfaces.mockReturnValue(interfaces);
+  dns(thumbnailIP);
+  await blockedThumbnail();
+});
+
+it.each([
+  [tunnel.address], ['198.18.0.2'], ['198.18.0.3'], ['198.18.7.2'], ['198.19.42.9'],
+  ['192.168.1.1'], [thumbnailIP, '8.8.8.8'], ['8.8.8.8', thumbnailIP], [thumbnailIP, '198.18.42.10'],
+])('rejects local, directly attached, out-of-pool and mixed thumbnail answers (%#)', async (...addresses) => {
+  mock.interfaces.mockReturnValue({ utun2: [tunnel], utun7: [{ ...tunnel, address: '198.18.7.1' }] });
+  dns(...addresses);
+  await blockedThumbnail();
+});
+
+it.each([
+  'https://' + thumbnailIP + thumbnailPath, thumbnail.replace('https:', 'http:'),
+  thumbnail.replace('tbn0', 'tbn4'), thumbnail.replace('.com/', '.com.example/'),
+  thumbnail.replace('/images?', '/image?'), thumbnail.replace('?q=', '?other='),
+  thumbnail.replace('tbn%3A', ''), thumbnail.replace('fixture_1-2', ''),
+  thumbnail + '&q=tbn:second', thumbnail.replace('fixture_1-2', 'a%2Fb'),
+  thumbnail + '&url=https%3A%2F%2Fcdn.example%2Fimage',
+])('keeps synthetic addresses blocked outside the thumbnail endpoint (%#)', async input => {
+  mock.interfaces.mockReturnValue({ utun2: [tunnel] });
+  dns(thumbnailIP);
+  await blockedThumbnail(input);
+});
+
+it('does not send a thumbnail request to a different tunnel peer', async () => {
+  mock.interfaces.mockReturnValue({ utun2: [tunnel] });
+  dns(thumbnailIP);
+  peer = '198.18.42.10';
+  image();
+  await failure('blockedSource', thumbnail);
+  expect(options).toHaveLength(1);
+  expect(sent).toEqual([]);
+});
+
+it.each([['/other', thumbnailIP], [thumbnailPath, '198.18.0.2']])(
+  'rechecks both the endpoint and the address on thumbnail redirect to %s', async (next, address) => {
+    mock.interfaces.mockReturnValue({ utun2: [tunnel] });
+    dns(thumbnailIP);
+    dns(address);
+    redirect(next);
+    image();
+    await failure('blockedSource', thumbnail);
+    expect(mock.lookup).toHaveBeenCalledTimes(2);
+    expect(options).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  },
+);
+
+it('still checks thumbnail MIME and bytes after the tunnel connection', async () => {
+  mock.interfaces.mockReturnValue({ utun2: [tunnel] });
+  for (const type of ['text/html', 'image/jpeg']) {
+    dns(thumbnailIP);
+    image(png, type);
+    await failure('notImage', thumbnail);
+  }
+  expect(sent).toHaveLength(2);
 });
 
 it('rejects a mixed DNS answer and rejects a mismatched peer before sending a request', async () => {

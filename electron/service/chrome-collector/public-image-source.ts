@@ -50,7 +50,36 @@ function lookupAll(host: string, signal: AbortSignal): Promise<string[]> {
   });
 }
 
-async function resolvePublicAddress(host: string, signal: AbortSignal) {
+// Some macOS tunnels give every name a synthetic address. An interface alone
+// cannot prove where a proxy will forward a request. Trust only Google's HTTPS
+// thumbnail endpoint, never an arbitrary name, an IP literal or a mixed answer.
+function isProxiedThumbnail(url: URL, addresses: string[], interfaces: ReturnType<typeof networkInterfaces>) {
+  const [address] = addresses;
+  if (addresses.length !== 1 || isIP(address) !== 4 || !address.startsWith('198.18.')) return false;
+  if (url.protocol !== 'https:' || !/^encrypted-tbn[0-3]\.gstatic\.com$/u.test(url.hostname)
+    || url.pathname !== '/images') return false;
+  const queries = url.searchParams.getAll('q');
+  if (queries.length !== 1 || !/^tbn:[\w-]+$/u.test(queries[0])) return false;
+  for (const [key, value] of url.searchParams) {
+    if (key !== 'q' && (!/^[\w-]+$/u.test(key) || !/^[\w.=-]*$/u.test(value))) return false;
+  }
+
+  // Exclude every directly attached /30, including its gateway. An unrelated
+  // adapter in the same pool makes the route ambiguous, so fail closed.
+  const direct = new BlockList();
+  let tunnel = false;
+  for (const [name, entries] of Object.entries(interfaces)) {
+    for (const entry of entries ?? []) {
+      if (entry.family !== 'IPv4' || !entry.address.startsWith('198.18.')) continue;
+      if (!/^utun\d+$/u.test(name) || entry.internal !== false || entry.netmask !== '255.255.255.252') return false;
+      direct.addSubnet(entry.address, 30);
+      tunnel = true;
+    }
+  }
+  return tunnel && !direct.check(address);
+}
+
+async function resolvePublicAddress(url: URL, host: string, signal: AbortSignal) {
   const literal = isIP(host);
   if (!literal && (!host.includes('.') || /(^|\.)(localhost|local|internal|lan|home\.arpa)$/iu.test(host))) {
     throw new PublicImageError('blockedSource');
@@ -58,10 +87,12 @@ async function resolvePublicAddress(host: string, signal: AbortSignal) {
   const addresses = literal ? [host] : await lookupAll(host, signal);
   signal.throwIfAborted();
   if (!addresses.length) throw new PublicImageError('unavailable');
+  const interfaces = networkInterfaces();
   const local = new BlockList();
-  for (const entries of Object.values(networkInterfaces())) {
+  for (const entries of Object.values(interfaces)) {
     for (const { address, family } of entries ?? []) local.addAddress(address, family === 'IPv6' ? 'ipv6' : 'ipv4');
   }
+  if (isProxiedThumbnail(url, addresses, interfaces) && !local.check(addresses[0])) return addresses[0];
   // Reject the whole answer on a private/public mix, even if the first result is public.
   for (const address of addresses) {
     const family = isIP(address);
@@ -75,7 +106,7 @@ async function resolvePublicAddress(host: string, signal: AbortSignal) {
 async function requestImage(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
   signal.throwIfAborted();
   const host = url.hostname.replace(/^\[|\]$|\.$/gu, '');
-  const address = await resolvePublicAddress(host, signal);
+  const address = await resolvePublicAddress(url, host, signal);
   signal.throwIfAborted();
   const secure = url.protocol === 'https:';
   const peer = new BlockList();
