@@ -31,15 +31,54 @@ export function taskAction(task) {
   return null;
 }
 
-export function taskCounts(tasks) {
-  const counts = { saved: 0, active: 0, attention: 0, cancelled: 0 };
-  for (const task of tasks) {
-    if (task.state === 'saved') counts.saved++;
-    else if (task.state === 'cancelled') counts.cancelled++;
-    else if (inProgress(task)) counts.active++;
-    else counts.attention++;
+// The first snapshot establishes which requests were already finished. Later
+// snapshots may skip the active phase entirely, even for a brand-new request.
+export function createTaskNotices(render) {
+  let connection, active = [], notices = [];
+  const finished = new Set();
+  const timers = new Map();
+
+  function publish(reset = false) {
+    render([...active, ...notices], dismiss, reset);
   }
-  return counts;
+
+  function dismiss(task) {
+    if (!notices.includes(task)) return;
+    notices = notices.filter(item => item !== task);
+    clearTimeout(timers.get(task));
+    timers.delete(task);
+    publish();
+  }
+
+  return ({ connected, connectionId, tasks }) => {
+    const reset = !connected || connectionId !== connection;
+    if (reset) {
+      connection = connected ? connectionId : undefined;
+      finished.clear();
+      notices = [];
+    }
+    active = [];
+    const fresh = [];
+    for (const task of connected ? tasks : []) {
+      if (inProgress(task) || task.state === 'unknown') active.push(task);
+      else if (!finished.has(task.requestId)) {
+        finished.add(task.requestId);
+        if (!reset) fresh.push(task);
+      }
+    }
+    // Bound only the feedback. Cancellation and reconciliation stay available.
+    let failures = 0, brief = 0;
+    notices = [...fresh, ...notices].filter(task => task.state === 'failed' ? ++failures <= 3 : ++brief <= 3);
+    for (const [task, timer] of timers) {
+      if (notices.includes(task)) continue;
+      clearTimeout(timer);
+      timers.delete(task);
+    }
+    for (const task of notices) {
+      if (task.state !== 'failed' && !timers.has(task)) timers.set(task, setTimeout(() => dismiss(task), 4000));
+    }
+    publish(reset);
+  };
 }
 
 export function createSession(send, render, notify, busy) {

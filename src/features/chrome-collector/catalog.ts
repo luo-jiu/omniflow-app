@@ -2,15 +2,18 @@ import type { NavigateFunction } from 'react-router-dom';
 import { queryLibraryMetadata, type LibraryMetadataQuery } from '@/features/agent/services/agent-library.api';
 import { fetchLibrary, fetchRepositories, type Library } from '@/features/file-explorer/services/file.api';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { resolveTreeFileIconName, resolveTreeFolderIconName } from '@/features/file-explorer/utils/file-node-icon-name';
 import { confirmLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import { captureUploadOwner } from '@/modules/upload-center/services/upload-owner';
 import { libraryAccessApi } from '@/service/library-access.api';
 import { ApiResponseError } from '@/service/request/api-error';
 import type { AgentLibraryNode } from '@/shared/agent/agent-library-query';
 import {
-  CollectorFailure, type CollectorFolder, type CollectorLibrary, type CollectorLocation, type CollectorTarget,
+  CollectorFailure, isCollectorTreeName, type CollectorFolder, type CollectorLibrary, type CollectorLocation,
+  type CollectorTarget, type CollectorTreeEntry,
 } from '@/shared/chrome-collector';
 import { auth } from '@/utils/auth';
+import { buildFileFullName, buildTreeNodeLabel } from '@/utils/fileTreeSettings';
 
 const PAGE_SIZE = 50;
 const MAX_DEPTH = 64;
@@ -82,8 +85,8 @@ function directory(node: AgentLibraryNode | undefined) {
   if (!node || node.type !== 'dir' || node.archiveMode !== 0 || !node.path || node.path.length > 2048) {
     throw new CollectorFailure('targetInvalid');
   }
-  const { id, parentId, name, path } = node;
-  return { id, parentId, name, path };
+  const { id, parentId, name, path, builtInType, archiveMode } = node;
+  return { id, parentId, name, path, builtInType, archiveMode };
 }
 
 function join(parent: string, name: string) {
@@ -150,29 +153,54 @@ async function openLibrary(libraryId: number) {
   return { metadata, node, folder, location, confirmAccess, checkSession, read };
 }
 
+type CollectorPage = { location: CollectorLocation; next?: string } &
+  ({ folders: CollectorFolder[] } | { entries: CollectorTreeEntry[] });
+
 export async function listCollectorFolders(
-  libraryId: number, parentId?: number, cursor?: string,
-): Promise<{ location: CollectorLocation; folders: CollectorFolder[]; next?: string }> {
+  libraryId: number, parentId?: number, cursor?: string, includeFiles?: true,
+): Promise<CollectorPage> {
   if ((parentId !== undefined && !validId(parentId))
     || (cursor !== undefined && (typeof cursor !== 'string' || !CURSOR.test(cursor)))) {
     throw new CollectorFailure('targetInvalid');
   }
   const library = await openLibrary(libraryId);
   const selected = parentId === undefined ? undefined : await library.folder(parentId);
-  const page = await library.metadata({ mode: 'children', nodeType: 'dir', parentId, cursor, limit: PAGE_SIZE });
+  const showFiles = includeFiles === true;
+  const page = await library.metadata({
+    mode: 'children', parentId, cursor, limit: PAGE_SIZE, ...(!showFiles && { nodeType: 'dir' }),
+  });
   if (page.entries.length > PAGE_SIZE) throw new CollectorFailure('catalogUnavailable');
   if (page.hasMore && (page.nextCursor === cursor || !CURSOR.test(page.nextCursor ?? ''))) throw new CollectorFailure('catalogUnavailable');
   const parent = selected ?? page.root;
   const folders: CollectorFolder[] = [];
+  const entries: CollectorTreeEntry[] = [];
   let last = 0;
   for (const item of page.entries) {
     if (item.parentId !== parent.id || item.id === parent.id || item.id <= last) throw new CollectorFailure('targetInvalid');
     last = item.id;
-    if (item.type === 'dir' && item.archiveMode === 0 && validName(item.name) && !item.name.includes('/')
-      && item.path === join(parent.path, item.name)) folders.push({ id: item.id, name: item.name });
+    if (item.archiveMode !== 0) continue;
+    if (!showFiles) {
+      if (item.type === 'dir' && validName(item.name) && !item.name.includes('/') && item.path === join(parent.path, item.name)) {
+        folders.push({ id: item.id, name: item.name });
+      }
+      continue;
+    }
+    if (!isCollectorTreeName(item.name, item.type)) continue;
+    if (item.type === 'dir' && item.path === join(parent.path, item.name)) {
+      entries.push({ type: 'dir', id: item.id, name: item.name, icon: resolveTreeFolderIconName(item.builtInType) });
+    } else if (item.type === 'file') {
+      // Check the raw suffix before the desktop's display helpers trim whitespace.
+      if (item.ext && !isCollectorTreeName(item.ext, 'file')) continue;
+      const fullName = buildFileFullName(item.name, item.ext);
+      if (!isCollectorTreeName(fullName, 'file') || item.path !== join(parent.path, fullName)) continue;
+      entries.push({
+        type: 'file', name: buildTreeNodeLabel(item),
+        icon: resolveTreeFileIconName(item.ext, parent.builtInType, parent.archiveMode, item.name, { mimeType: item.mimeType }),
+      });
+    }
   }
   await library.confirmAccess();
-  return { location: library.location(parent), folders, ...(page.hasMore && { next: page.nextCursor }) };
+  return { location: library.location(parent), ...(showFiles ? { entries } : { folders }), ...(page.hasMore && { next: page.nextCursor }) };
 }
 
 export async function resolveCollectorLocation({ libraryId, parentId }: CollectorTarget): Promise<CollectorLocation> {

@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useContext, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { useAuth } from '@/hooks/useAuth';
 import { captureUploadOwner } from '@/modules/upload-center/services/upload-owner';
 import { registerAuthSessionRuntime } from '@/service/auth-session-release';
@@ -13,7 +15,12 @@ export default function ChromeCollector() {
   const username = user?.username;
   const navigate = useNavigate();
   const route = useRef(navigate);
-  useLayoutEffect(() => { route.current = navigate; }, [navigate]);
+  const theme = resolveDirectoryMenuIconTheme(useContext(AppearanceViewContext));
+  const iconTheme = useRef(theme);
+  useLayoutEffect(() => {
+    route.current = navigate;
+    iconTheme.current = theme;
+  }, [navigate, theme]);
 
   useLayoutEffect(() => {
     const bridge = window.electronChromeCollector;
@@ -33,7 +40,8 @@ export default function ChromeCollector() {
           if (!current()) return { ok: false, error: 'sessionChanged' };
           queue ??= createCollection(bridge, current, () => route.current);
         }
-        return queue.handle(accountScope, command);
+        const reply = await queue.handle(accountScope, command);
+        return reply.ok && 'entries' in reply ? { ...reply, iconTheme: iconTheme.current } : reply;
       };
       void handle()
         .catch(() => ({ ok: false, error: 'internalError' } as const))

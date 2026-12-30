@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CollectorReply } from '../../../src/shared/chrome-collector'
+import { DIRECTORY_MENU_ICON_THEMES } from '../../../src/shared/directory-menu'
+import { parseCollectorRequest, projectCollectorReply } from './commands'
 import { isCollectorInstalled, startCollectorTransport } from './transport'
 import {
   HOST, ORIGIN, LOCAL_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT, REPLY_MS, directory,
@@ -28,6 +31,57 @@ it('counts UTF-8 bytes, accepts split headers/code points and limits incomplete 
   for (const byte of bytes) input.write(Buffer.of(byte))
   await expect(output).resolves.toEqual(message)
   await expect(readFrame(new PassThrough(), 16, 5)).rejects.toThrow('timeout')
+})
+
+describe('collector folder protocol', () => {
+  const location = { libraryId: 8, parentId: 17, libraryName: 'Design', path: '/Art' }
+  const legacy = { action: 'folders', libraryId: 8, parentId: 17 } as const
+  const mixed = { ...legacy, includeFiles: true } as const
+  const dir = { type: 'dir', id: 42, name: '作品', icon: 'folder-gallery' } as const
+  const file = { type: 'file', name: 'a'.repeat(512) + '.' + 'x'.repeat(80), icon: 'json_schema' } as const
+  const folders = [{ id: dir.id, name: dir.name }]
+  const reply = (fields: object) => ({ ok: true, location, ...fields } as CollectorReply)
+
+  it('only opts in on a literal true and keeps legacy folder responses directory-only', () => {
+    const profileId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const connectionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const request = { ...legacy, v: 1, profileId, connectionId }
+    for (const includeFiles of [undefined, false, 'true', 1, true]) {
+      expect(parseCollectorRequest({ ...request, includeFiles, path: '/private' })).toEqual({
+        action: 'dispatch', profileId, connectionId, command: includeFiles === true ? mixed : legacy,
+      })
+    }
+    expect(projectCollectorReply(legacy, reply({ folders, entries: [file] }))).toEqual(reply({ folders }))
+    expect(projectCollectorReply(mixed, reply({ folders }))).toEqual(reply({ folders }))
+    expect(() => projectCollectorReply(legacy, reply({ entries: [dir, file] }))).toThrow()
+    expect(() => projectCollectorReply(legacy, reply({ folders: [{ ...file, id: 18 }] }))).toThrow()
+  })
+
+  it('whitelists theme, file display fields and directory identifiers in page order', () => {
+    const entries = [file, dir, { ...file, name: 'unknown', icon: 'warning' }]
+    for (const iconTheme of DIRECTORY_MENU_ICON_THEMES) {
+      expect(projectCollectorReply(mixed, reply({
+        entries: [{ ...file, id: 9, filePath: '/private', proof: {} }, { ...dir, path: '/private' }, entries[2]],
+        iconTheme, next: 'more', folders, private: true,
+      }))).toEqual(reply({ entries, iconTheme, next: 'more' }))
+    }
+    const page = reply({ entries: Array(50).fill(file) })
+    expect(projectCollectorReply(mixed, page)).toEqual(page)
+  })
+
+  it('rejects malformed entries without falling back to an apparently valid legacy array', () => {
+    for (const invalid of [
+      { entries: null }, { entries: [null] }, { entries: Array(51).fill(file) },
+      { entries: [dir], iconTheme: 'other' }, { entries: [dir], location: { ...location, libraryId: 77 } },
+      { entries: [{ ...dir, type: 'folder' }] }, { entries: [{ ...dir, id: 0 }] },
+      { entries: [{ ...dir, icon: 'folder-base-open' }] }, { entries: [{ ...dir, icon: 'warning' }] },
+      { entries: [{ ...file, icon: '../file' }] }, { entries: [{ ...file, icon: 'x'.repeat(49) }] },
+      { entries: [{ ...file, icon: 'folder-video' }] }, { entries: [{ ...file, name: file.name + 'x' }] },
+      ...[' ', '..', 'a/b', 'a\\b', 'a\u202eb', 'a\nb'].map(name => ({ entries: [{ ...dir, name }] })),
+    ]) {
+      expect(() => projectCollectorReply(mixed, reply({ folders, ...invalid }))).toThrow()
+    }
+  })
 })
 
 // No Windows registry access, including on Windows CI. Both the tool and the launched

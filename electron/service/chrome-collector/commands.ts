@@ -1,7 +1,8 @@
 import {
-  CollectorFailure, collectorErrors, type CollectorCommand, type CollectorLocation,
-  type CollectorError, type CollectorReply, type CollectorTask,
+  CollectorFailure, collectorErrors, isCollectorTreeName, type CollectorCommand, type CollectorLocation,
+  type CollectorError, type CollectorReply, type CollectorTask, type CollectorTreeEntry,
 } from '../../../src/shared/chrome-collector';
+import { DIRECTORY_MENU_FOLDER_ICONS, DIRECTORY_MENU_ICON_THEMES } from '../../../src/shared/directory-menu';
 
 type NativeRequest =
   | { action: 'connect'; profileId: string }
@@ -20,12 +21,13 @@ function label(value: unknown, max = 512): string {
   return value;
 }
 
-function readCommand({ action, libraryId, parentId, cursor, requestId, source }: Record<string, unknown>): CollectorCommand {
+function readCommand({ action, libraryId, parentId, cursor, requestId, source, includeFiles }: Record<string, unknown>): CollectorCommand {
   switch (action) {
     case 'libraries': return { action, ...(cursor !== undefined && { cursor: id(cursor) }) };
     case 'folders': return {
       action, libraryId: id(libraryId), ...(parentId !== undefined && { parentId: id(parentId) }),
       ...(cursor !== undefined && { cursor: label(cursor, 4096) }),
+      ...(includeFiles === true && { includeFiles }),
     };
     case 'resolve': return { action, libraryId: id(libraryId), parentId: id(parentId) };
     case 'tasks': return { action };
@@ -61,6 +63,21 @@ function location({ libraryId, parentId, libraryName, path }: CollectorLocation)
   return { libraryId: id(libraryId), parentId: id(parentId), libraryName: label(libraryName), path: label(path, 2048) };
 }
 
+const folderIcons = new Set(DIRECTORY_MENU_FOLDER_ICONS.map(type =>
+  type === 'DEF' ? 'folder-base' : 'folder-' + type.toLowerCase()));
+
+function treeEntry(item: CollectorTreeEntry): CollectorTreeEntry {
+  if (!item || !isCollectorTreeName(item.name, item.type)) throw new CollectorFailure('internalError');
+  if (item.type === 'dir' && folderIcons.has(item.icon)) {
+    return { type: 'dir', id: id(item.id), name: item.name, icon: item.icon };
+  }
+  if (item.type === 'file' && typeof item.icon === 'string' && /^[a-z0-9_-]{1,48}$/u.test(item.icon)
+    && !item.icon.startsWith('folder-')) {
+    return { type: 'file', name: item.name, icon: item.icon };
+  }
+  throw new CollectorFailure('internalError');
+}
+
 function projectTask(task: CollectorTask): CollectorTask {
   const { state, requestId, createdAt, libraryId, parentId, percent, fileName, error } = task;
   if (!isCollectorId(requestId) || !['queued', 'reading', 'uploading', 'saved', 'failed', 'unknown', 'cancelled'].includes(state)) {
@@ -86,12 +103,29 @@ export function projectCollectorReply(command: CollectorCommand, result: Collect
         ok: true, libraries: result.libraries.map(entry), ...(result.next !== undefined && { next: id(result.next) }),
       };
       break;
-    case 'folders':
-      if ('location' in result && result.folders) return {
-        ok: true, location: location(result.location), folders: result.folders.map(entry),
-        ...(result.next !== undefined && { next: label(result.next, 4096) }),
-      };
+    case 'folders': {
+      if (!('location' in result)) break;
+      const target = location(result.location);
+      if (target.libraryId !== command.libraryId || (command.parentId !== undefined && target.parentId !== command.parentId)) break;
+      const page = { location: target, ...(result.next !== undefined && { next: label(result.next, 4096) }) };
+      if (command.includeFiles && 'entries' in result) {
+        const { entries, iconTheme } = result;
+        if (!Array.isArray(entries) || entries.length > 50 ||
+          (iconTheme !== undefined && !DIRECTORY_MENU_ICON_THEMES.includes(iconTheme))) break;
+        return { ok: true, ...page, entries: Array.from(entries, treeEntry), ...(iconTheme && { iconTheme }) };
+      }
+      // A legacy folder page has no discriminator. Never strip a file's type and grant it a directory ID.
+      if ('folders' in result && Array.isArray(result.folders) && result.folders.length <= 50) {
+        const folders = Array.from(result.folders, item => {
+          if (!item || typeof item !== 'object' || 'type' in item || !isCollectorTreeName(item.name)) {
+            throw new CollectorFailure('internalError');
+          }
+          return { id: id(item.id), name: item.name };
+        });
+        return { ok: true, ...page, folders };
+      }
       break;
+    }
     case 'resolve':
       if ('location' in result) return { ok: true, location: location(result.location) };
       break;

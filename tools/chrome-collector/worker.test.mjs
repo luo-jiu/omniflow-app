@@ -241,12 +241,59 @@ test('invalid sources, malformed commands and request over-posting cannot bypass
   assert.deepEqual(await f.send('libraries', { cursor: 1 }), ok({ libraries: [{ id: 8, name: 'Library' }], next: 2 }))
   assert.deepEqual(await f.send('folders', { libraryId: 8, action: 'save', source, requestId: 'bogus' }),
     ok({ location, folders: [], next: 'cursor' }))
-  assert.deepEqual(Object.keys(f.native.at(-1)).sort(), ['action', 'connectionId', 'libraryId', 'profileId', 'v'])
+  assert.deepEqual(Object.keys(f.native.at(-1)).sort(), ['action', 'connectionId', 'includeFiles', 'libraryId', 'profileId', 'v'])
+  assert.equal(f.native.at(-1).includeFiles, true)
   const { task } = await f.send('save', { ...pair, source: source + '#private-fragment', requestId: 'invalid' })
   assert.equal(f.native.at(-1).source, source)
   assert.notEqual(task.requestId, 'invalid')
   f.handlers.locate = () => ok({ nodeId: 9999 })
   assert.deepEqual(await f.send('locate', { requestId: task.requestId }), ok())
+})
+
+test('requests mixed folders, preserves order and only exposes directory IDs', async () => {
+  const f = fixture()
+  await f.connect()
+  const file = { type: 'file', name: 'a'.repeat(512) + '.' + 'x'.repeat(80), icon: 'react_ts' }
+  const dir = { type: 'dir', id: 17, name: '绘画', icon: 'folder-comic' }
+  const entries = [file, dir, { type: 'file', name: 'demo', icon: 'json_schema' }]
+  const iconTheme = 'minimal-colored-outline-dark'
+  f.handlers.folders = () => ok({
+    location, iconTheme, next: 'more', entries: [
+      { ...file, id: 99, filePath: '/private', source },
+      { ...dir, storageKey: 'private' }, entries[2],
+    ],
+  })
+  assert.deepEqual(await f.send('folders', { ...pair, cursor: 'page', includeFiles: false }),
+    ok({ location, iconTheme, next: 'more', entries }))
+  assert.equal(f.native.at(-1).includeFiles, true)
+  assert.equal(f.native.at(-1).cursor, 'page')
+  assert.equal(f.native.at(-1).parentId, pair.parentId)
+  f.handlers.folders = () => ok({ location, entries: [] })
+  assert.deepEqual(await f.send('folders', pair), ok({ location, entries: [] }))
+  // Older desktops ignore includeFiles.
+  f.handlers.folders = () => ok({ location, folders: [{ id: 17, name: dir.name, path: '/private' }] })
+  assert.deepEqual(await f.send('folders', pair), ok({ location, folders: [{ id: 17, name: dir.name }] }))
+})
+
+test('malformed mixed or legacy replies cannot turn files into destinations', async () => {
+  const f = fixture()
+  await f.connect()
+  const file = { type: 'file', name: 'demo', icon: 'warning' }
+  const dir = { type: 'dir', id: 19, name: '目录', icon: 'folder-base' }
+  for (const invalid of [
+    { entries: null, folders: [] }, { entries: [null] }, { entries: Array(51).fill(file) },
+    { entries: [file], iconTheme: 'minimal-unknown-light' },
+    { entries: [{ ...dir, icon: 'folder-base-open' }] }, { entries: [{ ...dir, id: 0 }] },
+    { entries: [{ ...file, icon: '../file' }] }, { entries: [{ ...file, icon: 'folder-base' }] },
+    { entries: [{ ...file, name: 'a\\b' }] }, { entries: [{ ...file, name: 'a\u0000b' }] },
+    { entries: [{ ...file, name: 'x'.repeat(594) }] }, { entries: [{ id: 19, name: 'plain' }] },
+    { entries: [dir], location: { ...location, parentId: 42 } }, { entries: [dir], next: {} },
+    { folders: [{ ...file, id: 19 }] },
+  ]) {
+    f.handlers.folders = () => ok({ location, ...invalid })
+    assert.deepEqual(await f.send('folders', pair), fail('internalError'))
+  }
+  assert.equal((await f.send('state')).connected, true)
 })
 
 test('definitive invalid target leaves selection reusable, ambiguous failure does not', async () => {

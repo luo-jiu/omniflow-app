@@ -5,6 +5,7 @@ import { act, create } from 'react-test-renderer'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { COLLECTOR_IPC as ipc } from '@/shared/chrome-collector'
 import { uploadManager } from '@/utils/uploadManager'
+import { AppearanceViewContext } from '@/features/appearance/appearance.context'
 import ChromeCollector from '@/features/chrome-collector/ChromeCollector'
 import { createCollectorBroker } from '../../electron/service/chrome-collector/broker'
 import { createCollector } from '../../chrome-extension/worker-session.js'
@@ -47,6 +48,7 @@ const target = { libraryId: 12, parentId: 32 }
 const node = { ...target, type: 'file', id: 46, name: 'image (2)', ext: 'png', fileSize: 4,
   archiveMode: 0, path: '/参考/image (2).png', storageKey: 'private-key' }
 const source = 'https://images.invalid/main?signature=private-parameter'
+const preview = { ...node, id: 35, parentId: root.id, name: 'drawing', path: '/drawing.png', source }
 const staged = { filePath: '/fixture/image.png', cleanupPath: '/fixture', fileName: 'image.png', size: 4, mimeType: 'image/png' }
 const ok = data => ({ status: 200, body: { code: '0', data } })
 
@@ -73,7 +75,9 @@ beforeEach(async () => {
     if (path === '/v1/libraries/12') return { data: library }
     if (path !== '/v1/nodes/metadata/query') throw new Error('unexpected read')
     const query = JSON.parse(options.body)
-    const entries = query.mode === 'node' ? [root, folder, node].filter(n => n.id === query.nodeId) : [folder]
+    const entries = [root, folder, preview, node].filter(n => query.mode === 'node'
+      ? n.id === query.nodeId
+      : query.mode === 'children' && n.parentId === (query.parentId ?? root.id) && (!query.nodeType || query.nodeType === n.type))
     return { data: { root, entries, hasMore: false } }
   })
   fixture.put.mockResolvedValue({ etag: 'etag', sourceVersion: 'v1', sourceSize: 4 })
@@ -93,7 +97,7 @@ beforeEach(async () => {
   broker.bind(win, event => event.trusted)
   await broker.start()
   const invoke = async (name, ...args) => handlers.get(name)({ trusted: true }, ...structuredClone(args))
-  vi.stubGlobal('localStorage', {})
+  vi.stubGlobal('localStorage', { getItem: () => null })
   vi.stubGlobal('window', {
     location: { hash: '#/libraries/12' },
     electronChromeCollector: {
@@ -137,6 +141,17 @@ async function connect() {
   connectionId = connected.connectionId
 }
 
+it('uses the active desktop theme on the next page without replacing the paired workspace', async () => {
+  const view = (iconThemeId, mode) => createElement(AppearanceViewContext.Provider,
+    { value: { iconThemeId, mode } }, createElement(ChromeCollector))
+  act(() => renderer.update(view('omniflow.outline', 'light')))
+  await connect()
+  expect(await command('folders', { libraryId: 12 })).toMatchObject({ ok: true, iconTheme: 'outline' })
+  act(() => renderer.update(view('omniflow.minimal-soft-fill', 'dark')))
+  expect(await command('folders', { libraryId: 12 })).toMatchObject({ ok: true, iconTheme: 'minimal-soft-fill-dark' })
+  expect(wire.filter(({ request }) => request.action === 'connect')).toHaveLength(1)
+})
+
 it('picks an image before pairing, resolves a real directory ID, saves once and locates the renamed file', async () => {
   fixture.fetch.mockResolvedValueOnce(ok(node))
   await worker.image(11, source, true)
@@ -146,8 +161,18 @@ it('picks an image before pairing, resolves a real directory ID, saves once and 
   await connect()
   expect(fixture.dialog).not.toHaveBeenCalled()
   expect(await command('libraries')).toEqual({ ok: true, libraries: [{ id: 12, name: '资料库' }] })
-  expect(await command('folders', { libraryId: 12 })).toMatchObject({
-    location: { parentId: root.id, path: '/' }, folders: [{ id: folder.id, name: '参考' }],
+  const page = await command('folders', { libraryId: 12 })
+  expect(page.location).toMatchObject({ parentId: root.id, path: '/' })
+  expect(page.entries).toStrictEqual([
+    { type: 'dir', id: folder.id, name: '参考', icon: 'folder-base' },
+    { type: 'file', name: 'drawing.png', icon: 'image' },
+  ])
+  const { request, reply } = wire.at(-1)
+  expect(request).toMatchObject({ action: 'folders', includeFiles: true })
+  expect(reply).toStrictEqual(page)
+  expect(JSON.parse(fixture.metadata.mock.lastCall[1].body)).toEqual({ libraryId: 12, mode: 'children', limit: 50 })
+  expect(await fixture.receive({ ...request, includeFiles: undefined })).toEqual({
+    ok: true, location: page.location, folders: [{ id: folder.id, name: '参考' }],
   })
   const { task } = await command('save', { ...target, id: pending.id })
   expect(task).toMatchObject({ ...target, location: { path: '/参考' } })
@@ -171,6 +196,20 @@ it('picks an image before pairing, resolves a real directory ID, saves once and 
   expect(JSON.stringify(api.storage.local.data)).not.toMatch(/参考|资料库|image|private-/)
 })
 
+it('rejects a guessed file ID as a target or save destination without losing the gesture or session', async () => {
+  await connect()
+  await worker.image(11, source, true)
+  const { pending } = await command('state')
+  await command('target', target)
+  const forged = { libraryId: library.id, parentId: preview.id }
+  const refused = { ok: false, error: 'targetInvalid' }
+  expect(await command('target', forged)).toEqual(refused)
+  expect(await command('save', { ...forged, id: pending.id })).toEqual(refused)
+  expect(await command('refresh')).toMatchObject({ connected: true, connectionId, target, pending, tasks: [] })
+  expect(fixture.stage).not.toHaveBeenCalled()
+  expect(fixture.fetch).not.toHaveBeenCalled()
+})
+
 it('rechecks an uncertain quick save under its own operation without another upload or temporary file', async () => {
   fixture.fetch.mockResolvedValueOnce({ status: 503 }).mockResolvedValueOnce(ok({ state: 'uncommitted' }))
   await connect()
@@ -191,7 +230,10 @@ it('rechecks an uncertain quick save under its own operation without another upl
 it('revokes the old profile and does not stage an image after a target is locked', async () => {
   await connect()
   await command('target', target)
+  expect((await command('folders', target)).entries).toStrictEqual([{ type: 'file', name: 'image (2).png', icon: 'image' }])
   fixture.access.mockResolvedValue({ accessLocked: true, unlocked: true })
+  expect(await command('folders', target)).toEqual({ ok: false, error: 'accessDenied' })
+  expect(wire.at(-1).reply).toEqual({ ok: false, error: 'accessDenied' })
   await worker.image(11, source, false)
   const state = await command('state')
   expect(state.target).toBeUndefined()

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiResponseError } from '@/service/request/api-error';
 import { listCollectorFolders, listCollectorLibraries, locateCollectedImage, resolveCollectorLocation } from './catalog';
+import { createCollection } from './collection';
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(), status: vi.fn(), edits: vi.fn(), locate: vi.fn(), navigate: vi.fn(),
   token: 'fixture', user: 9, config: { BASE_URL: 'https://fixture.invalid' },
 }));
+vi.mock('./upload', () => ({}));
 vi.mock('@/config/api', () => ({ API_CONFIG: mocks.config }));
 vi.mock('@/utils/auth', () => ({
   auth: { getToken: () => mocks.token, getUsername: () => 'fixture', getUserInfo: () => ({ id: mocks.user }) },
@@ -31,14 +33,14 @@ function serve(nodes = [root, parent, folder, file], summary = library) {
     if (path !== '/v1/nodes/metadata/query' || options.method !== 'POST') throw new Error('Unexpected request');
     const query = JSON.parse(options.body);
     const entries = query.mode === 'node' ? nodes.filter(item => item.id === query.nodeId)
-      : nodes.filter(item => item.parentId === (query.parentId ?? root.id) && item.type === query.nodeType);
+      : nodes.filter(item => item.parentId === (query.parentId ?? root.id) && (!query.nodeType || item.type === query.nodeType));
     return { data: { root, entries, hasMore: false } };
   });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.stubGlobal('localStorage', {});
+  vi.stubGlobal('localStorage', { getItem: () => null });
   vi.stubGlobal('window', { location: { hash: '#/libraries/12?source=test' } });
   mocks.user = 9;
   mocks.token = 'fixture';
@@ -124,6 +126,96 @@ it('uses a single read-only root page and projects only IDs and names of valid d
     mode: 'children', libraryId: 12, nodeType: 'dir', cursor: 'first', limit: 50,
   });
   expect(mocks.status).toHaveBeenCalledWith(12, 'picker-target');
+});
+
+it('returns a single mixed page through the collection in ID order with only public row fields', async () => {
+  const bridge = { bind: vi.fn(), onRequest: vi.fn(), reply: vi.fn(), stageDroppedImage: vi.fn(), cancelRead: vi.fn() };
+  const collection = createCollection(bridge, () => true, () => mocks.navigate);
+  const entries = [
+    { ...file, id: 11, parentId: 10, name: 'Sketch.PNG', path: '/Sketch.PNG', storageKey: 'private', fileSize: 10 },
+    { ...parent, builtInType: 'COMIC', viewMeta: 'private' },
+    { ...file, id: 21, parentId: 10, name: 'Notes', ext: 'txt', path: '/Notes.txt', mimeType: 'text/plain' },
+    { ...file, id: 22, parentId: 10, name: 'Cover', ext: '', path: '/Cover', mimeType: 'image/png' },
+  ];
+  mocks.request.mockResolvedValueOnce({ data: library })
+    .mockResolvedValueOnce({ data: { root, entries, hasMore: true, nextCursor: 'page_2' } });
+  const page = await collection.handle('fixture', { action: 'folders', libraryId: 12, cursor: 'page_1', includeFiles: true });
+  expect(page).toStrictEqual({
+    ok: true, location: { libraryId: 12, libraryName: 'Sample', parentId: 10, path: '/' }, next: 'page_2',
+    entries: [
+      { type: 'file', name: 'Sketch.PNG', icon: 'image' },
+      { type: 'dir', id: 20, name: 'Art', icon: 'folder-comic' },
+      { type: 'file', name: 'Notes.txt', icon: 'file-text' },
+      { type: 'file', name: 'Cover', icon: 'image' },
+    ],
+  });
+  expect(mocks.request).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(mocks.request.mock.calls[1][1].body)).toEqual({
+    mode: 'children', libraryId: 12, cursor: 'page_1', limit: 50,
+  });
+  expect(mocks.status).toHaveBeenCalledWith(12, 'picker-target');
+  expect(await collection.handle('fixture', { action: 'folders', libraryId: 12, parentId: 27 }))
+    .toStrictEqual({ ok: true, location: here, folders: [] });
+  expect(bridge.stageDroppedImage).not.toHaveBeenCalled();
+  collection.dispose();
+});
+
+it('uses the verified parent for icons, hides suffixes only for display and never treats files as targets', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => 'false' });
+  const comic = { ...folder, builtInType: 'COMIC' };
+  const note = { ...file, name: 'Notes', ext: 'txt', path: '/Art/Blue/Notes.txt', parentBuiltInType: 'DEF' };
+  serve([root, parent, comic, note, { ...note, id: 31, path: '/Art/Blue/Notes' }]);
+  expect(await listCollectorFolders(12, 27, undefined, true)).toEqual({
+    location: here, entries: [{ type: 'file', name: 'Notes', icon: 'warning' }],
+  });
+  expect(mocks.request).toHaveBeenCalledTimes(4);
+  await expect(resolveCollectorLocation({ ...target, parentId: note.id })).rejects.toMatchObject({ code: 'targetInvalid' });
+  serve([root, { ...parent, archiveMode: 1 }, comic, note]);
+  await expect(listCollectorFolders(12, 27, undefined, true)).rejects.toMatchObject({ code: 'targetInvalid' });
+});
+
+it('continues after an entirely filtered page including invalid file names, paths and archive flags', async () => {
+  const row = { ...file, parentId: 10, path: '/A.png' };
+  const entries = [
+    { ...parent, archiveMode: 1 }, { ...parent, id: 21, name: 'A\u202e', path: '/A\u202e' },
+    { ...row, id: 30, path: undefined }, { ...row, id: 31, path: '/Other/A.png' },
+    { ...row, id: 32, archiveMode: undefined }, { ...row, id: 33, archiveMode: 1 },
+    { ...row, id: 34, name: 'A/B', path: '/A/B.png' }, { ...row, id: 35, path: '/A.jpg' },
+    { ...row, id: 36, ext: 'a\u2028', path: '/A.a\u2028' }, { ...row, id: 37, name: '..', path: '/...png' },
+  ];
+  mocks.request.mockResolvedValueOnce({ data: library })
+    .mockResolvedValueOnce({ data: { root, entries, hasMore: true, nextCursor: 'resume' } });
+  expect(await listCollectorFolders(12, undefined, undefined, true)).toEqual({
+    location: { libraryId: 12, libraryName: 'Sample', parentId: 10, path: '/' }, entries: [], next: 'resume',
+  });
+});
+
+it.each([
+  [{ parentId: 27 }, 'targetInvalid'], [{ libraryId: 13 }, 'catalogUnavailable'],
+  [{ type: 'unknown' }, 'catalogUnavailable'], [{ id: parent.id }, 'targetInvalid'],
+] as const)('rejects a mixed page containing a foreign, malformed or repeated row %o', async (overrides, code) => {
+  const entries = [parent, { ...file, parentId: 10, path: '/A.png', ...overrides }];
+  mocks.request.mockResolvedValueOnce({ data: library }).mockResolvedValueOnce({ data: { root, entries, hasMore: false } });
+  await expect(listCollectorFolders(12, undefined, undefined, true)).rejects.toMatchObject({ code });
+});
+
+it('rejects oversized mixed pages and stalled pagination before exposing any entries', async () => {
+  const entries = Array.from({ length: 51 }, (_, i) => ({
+    ...file, id: 100 + i, parentId: 10, name: String(i), path: '/' + i + '.png',
+  }));
+  mocks.request.mockResolvedValueOnce({ data: library })
+    .mockResolvedValueOnce({ data: { root, entries, hasMore: false } });
+  await expect(listCollectorFolders(12, undefined, undefined, true)).rejects.toMatchObject({ code: 'catalogUnavailable' });
+  mocks.request.mockResolvedValueOnce({ data: library })
+    .mockResolvedValueOnce({ data: { root, entries: entries.slice(0, 50), hasMore: true, nextCursor: 'same' } });
+  await expect(listCollectorFolders(12, undefined, 'same', true)).rejects.toMatchObject({ code: 'catalogUnavailable' });
+});
+
+it('discards mixed results when the library locks or the account changes before returning', async () => {
+  mocks.status.mockResolvedValueOnce({ accessLocked: true, unlocked: true });
+  await expect(listCollectorFolders(12, 27, undefined, true)).rejects.toMatchObject({ code: 'accessDenied' });
+  mocks.status.mockImplementationOnce(async () => { mocks.user++; return { accessLocked: false, unlocked: true }; });
+  await expect(listCollectorFolders(12, 27, undefined, true)).rejects.toMatchObject({ code: 'sessionChanged' });
 });
 
 it('re-resolves the selected directory by ID after a rename and never falls back to root', async () => {

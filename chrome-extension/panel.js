@@ -2,7 +2,7 @@ import { byId, localize, t } from './panel-dom.js';
 import { bindImageDrop } from './panel-drop.js';
 import { createFolders } from './panel-folders.js';
 import { createSession, dropCommand, inProgress } from './panel-session.js';
-import { createActivity } from './panel-tasks.js';
+import { createTaskFeedback } from './panel-tasks.js';
 
 localize();
 
@@ -22,7 +22,7 @@ function busy(type) {
   byId('workspace').setAttribute('aria-busy', String(!!type));
   byId('connect').disabled = !!type;
   byId('disconnect').disabled = !!type;
-  byId('refresh').disabled = !!type;
+  byId('reload').disabled = !!type;
   const progress = { connect: 'connecting', disconnect: 'disconnecting', save: 'sending' };
   byId('connection').textContent = t(type ? progress[type] ?? 'working' : connected ? 'online' : 'offline');
   byId('connect').textContent = t(type === 'connect' ? 'connecting' : reconnect ? 'retry' : 'connect');
@@ -49,10 +49,10 @@ function render(state, previous) {
   if (previous.connectionId !== state.connectionId && connected) notify(null);
   folders.update(state);
   if (row && !pending && connected) {
-    const focus = row.isConnected && row.querySelector('.folder-name, .pin');
+    const focus = row.isConnected && row.querySelector('.folder-name');
     (focus || byId('library')).focus({ preventScroll: true });
   }
-  activity(state, previous);
+  feedback(state);
   clearTimeout(timer);
   if (connected && !document.hidden && state.tasks.some(inProgress)) timer = setTimeout(() => session.sync('refresh'), 3000);
 }
@@ -64,14 +64,18 @@ async function send(message) {
 
 const session = createSession(send, render, notify, busy);
 const folders = createFolders(session.request, session.execute);
-const activity = createActivity(session.execute);
+const feedback = createTaskFeedback(session.execute);
 
 byId('connect').addEventListener('click', () => {
   reconnect = true;
   void session.execute('connect');
 });
 byId('disconnect').addEventListener('click', () => session.execute('disconnect'));
-byId('refresh').addEventListener('click', () => { notify(null); refresh(); });
+byId('reload').addEventListener('click', () => {
+  notify(null);
+  folders.reload();
+  void refresh();
+});
 byId('dismiss').addEventListener('click', () => notify(null));
 byId('discard').addEventListener('click', () => {
   if (pending) void session.execute('discard', { id: pending.id });

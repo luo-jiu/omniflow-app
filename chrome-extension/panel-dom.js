@@ -11,15 +11,19 @@ export function element(tag, className, text) {
   return node;
 }
 
-export function icon(name) {
+export function symbol(href, className) {
   const namespace = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(namespace, 'svg');
-  svg.classList.add('icon');
+  svg.setAttribute('class', className);
   svg.setAttribute('aria-hidden', 'true');
   const use = document.createElementNS(namespace, 'use');
-  use.setAttribute('href', '#i-' + name);
+  use.setAttribute('href', href);
   svg.append(use);
   return svg;
+}
+
+export function icon(name) {
+  return symbol('#i-' + name, 'icon');
 }
 
 export function label(node, text) {
@@ -34,7 +38,7 @@ export function action(text, click, className = 'action') {
 }
 
 export function describe(location) {
-  return location.libraryName + ' / ' + (location.path.split('/').filter(Boolean).join(' / ') || t('root'));
+  return [location.libraryName, ...location.path.split('/').filter(Boolean)].join(' / ');
 }
 
 export function localize() {

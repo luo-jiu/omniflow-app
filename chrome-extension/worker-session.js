@@ -1,5 +1,5 @@
 import {
-  CollectorError, ids, imageSource, locationOf, native, requireValid, same, taskOf, uuid, validId,
+  CollectorError, folderPage, ids, imageSource, locationOf, native, requireValid, same, taskOf, uuid, validId,
 } from './worker-native.js'
 
 const expired = new Set(['sessionChanged', 'notConnected', 'notSignedIn', 'versionMismatch', 'desktopOffline'])
@@ -375,6 +375,7 @@ export function createCollector(api) {
         if (folder) {
           requireValid(validId(libraryId) && (parentId === undefined || validId(parentId)))
           fields.libraryId = libraryId
+          fields.includeFiles = true
           if (parentId !== undefined) fields.parentId = parentId
         }
         if (cursor !== undefined) {
@@ -382,9 +383,9 @@ export function createCollector(api) {
           fields.cursor = cursor
         }
         const reply = await call(owner, type, fields)
-        requireValid(Array.isArray(reply[type]), 'internalError')
-        const result = { [type]: reply[type].map(({ id, name }) => ({ id, name })) }
-        if (folder) result.location = locationOf(reply.location)
+        if (folder) return folderPage(reply, fields)
+        requireValid(Array.isArray(reply.libraries), 'internalError')
+        const result = { libraries: reply.libraries.map(({ id, name }) => ({ id, name })) }
         if (reply.next !== undefined) result.next = reply.next
         return result
       }

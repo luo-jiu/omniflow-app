@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test, vi } from 'vitest';
 import { parse, parseFragment } from 'parse5';
+import { DOMImplementation } from '@xmldom/xmldom';
 import { bindImageDrop, readDroppedImage } from '../../chrome-extension/panel-drop.js';
 import { messages, panelLanguage } from '../../chrome-extension/panel-i18n.js';
-import { changedFolder, createSession, dropCommand, inProgress, taskAction, taskCounts } from '../../chrome-extension/panel-session.js';
+import { changedFolder, createSession, createTaskNotices, dropCommand, inProgress, taskAction } from '../../chrome-extension/panel-session.js';
 
 function descendants(node) {
   return [node, ...(node.childNodes ?? []).flatMap(descendants)];
@@ -118,6 +119,80 @@ function deferred() {
   return { promise, resolve };
 }
 
+// The extension runs without a UI framework. Supply the small subset of HTML
+// operations missing from the XML DOM, without substituting the tree renderer.
+function treeDocument() {
+  const doc = new DOMImplementation().createDocument(null, 'body');
+  const create = doc.createElementNS.bind(doc);
+  const fragment = doc.createDocumentFragment.bind(doc);
+  doc.createDocumentFragment = () => Object.assign(fragment(), { append(item) { this.appendChild(item); } });
+  doc.createElement = name => doc.createElementNS(null, name);
+  doc.createElementNS = (ns, name) => {
+    const node = create(ns, name);
+    Object.assign(node, {
+      dataset: {}, style: { setProperty() {} }, querySelectorAll: () => [],
+      addEventListener(event, fn) { this['on' + event] = fn; },
+      append(...items) {
+        for (const item of items) this.appendChild(typeof item === 'string' ? doc.createTextNode(item) : item);
+      },
+      replaceWith(other) { this.parentNode.replaceChild(other, this); },
+      replaceChildren() { while (this.lastChild) this.removeChild(this.lastChild); },
+    });
+    Object.defineProperties(node, {
+      isConnected: { get: () => !!node.parentNode },
+      childElementCount: { get: () => node.childNodes.length },
+    });
+    return node;
+  };
+  const tree = doc.createElement('ul');
+  tree.setAttribute('id', 'tree');
+  doc.documentElement.appendChild(tree);
+  return { doc, tree };
+}
+
+test('directory reads never insert placeholders or reopen a collapsed empty folder', async () => {
+  const { doc, tree } = treeDocument();
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('chrome', { i18n: { getUILanguage: () => 'zh-CN' } });
+  try {
+    const { createTree } = await import('../../chrome-extension/panel-tree.js');
+    const root = deferred(), child = deferred(), next = deferred();
+    const request = vi.fn().mockReturnValueOnce(root.promise).mockReturnValueOnce(child.promise).mockReturnValueOnce(next.promise);
+    const destination = vi.fn();
+    const view = createTree(request, destination, vi.fn());
+    const location = { libraryId: 2, libraryName: 'Demo', path: '/', parentId: 10 };
+    view.browse(2);
+    assert.equal(tree.firstChild, null);
+    const page = { ok: true, location, iconTheme: 'minimal-dark', entries: [
+      { type: 'dir', name: 'Pictures', id: 12, icon: 'folder-gallery' },
+      { type: 'file', name: 'Notes', icon: 'file-text' },
+    ] };
+    root.resolve(page);
+    await root.promise;
+    assert.equal(destination.mock.calls.length, 1);
+    assert.equal(tree.lastChild.textContent, 'Notes');
+    assert.equal(tree.lastChild.getElementsByTagName('use')[0].getAttribute('href'), 'tree-icons.svg#minimal-dark-file-text');
+    const button = tree.getElementsByTagName('button')[0], children = tree.getElementsByTagName('ul')[0];
+    for (let i = 0; i < 4; i++) {
+      button.onclick();
+      assert.equal(children.firstChild, null);
+    }
+    assert.equal(request.mock.calls.length, 2);
+    child.resolve({ ok: true, location: { ...location, parentId: 12, path: '/Pictures' }, entries: [] });
+    await child.promise;
+    assert.equal(children.hidden, true);
+    button.onclick();
+    assert.equal(children.firstChild, null);
+    view.changed(10);
+    next.resolve({ ...page, entries: [...page.entries, { type: 'file', name: 'Photo.png', icon: 'image' }] });
+    await next.promise;
+    assert.equal(children.hidden, false);
+    assert.equal(tree.getElementsByTagName('ul')[0], children);
+    assert.equal(tree.lastChild.textContent, 'Photo.png');
+    assert.equal(request.mock.calls.length, 3);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 test('opening only reads state, disconnected actions never pick a target or issue a save', async () => {
   const s = harness(() => ({ ...offline, pending: { id: 'pending' } }));
   await s.sync('refresh', { resolve: true });
@@ -186,7 +261,94 @@ test('only confirmed saves can be located and uncertain outcomes need explicit c
   const tasks = ['queued', 'reading', 'uploading', 'saved', 'unknown', 'failed', 'cancelled'].map(state => ({ state }));
   assert.deepEqual(tasks.map(inProgress), [true, true, true, false, false, false, false]);
   assert.deepEqual(tasks.map(taskAction), ['cancel', 'cancel', 'cancel', 'locate', 'recheck', null, null]);
-  assert.deepEqual(taskCounts(tasks), { saved: 1, active: 3, attention: 2, cancelled: 1 });
+});
+
+function feedback() {
+  let visible, dismiss;
+  const update = createTaskNotices((tasks, close) => { visible = tasks; dismiss = close; });
+  return {
+    update: (...tasks) => update({ ...online, tasks }),
+    ids: () => visible.map(task => task.requestId),
+    dismiss: id => dismiss(visible.find(task => task.requestId === id)),
+    reset: update,
+  };
+}
+
+test('opening omits old results but keeps every active or uncertain task actionable', () => {
+  const view = feedback();
+  const states = ['saved', 'failed', 'cancelled', 'reading', 'unknown', 'uploading', 'queued'];
+  const tasks = states.map(state => ({ requestId: state, state }));
+  view.update(...tasks);
+  assert.deepEqual(view.ids(), states.slice(3));
+  view.update();
+  view.update(...tasks);
+  assert.deepEqual(view.ids(), states.slice(3));
+});
+
+test('fresh results expire independently, including a save first seen after it finished', () => {
+  vi.useFakeTimers();
+  try {
+    const view = feedback();
+    const saved = { requestId: 'a', state: 'saved' }, cancelled = { requestId: 'b', state: 'cancelled' };
+    const unknown = { requestId: 'c', state: 'unknown' };
+    view.update(unknown, { ...cancelled, state: 'queued' });
+    view.update(saved, unknown, { ...cancelled, state: 'uploading' });
+    vi.advanceTimersByTime(2000);
+    view.update(cancelled, { ...saved }, unknown);
+    vi.advanceTimersByTime(1999);
+    assert.deepEqual(view.ids(), ['c', 'b', 'a']);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(view.ids(), ['c', 'b']);
+    vi.advanceTimersByTime(2000);
+    view.update(cancelled, saved, unknown);
+    assert.deepEqual(view.ids(), ['c']);
+    view.update({ ...unknown, state: 'saved' });
+    assert.deepEqual(view.ids(), ['c']);
+    vi.advanceTimersByTime(4000);
+    assert.deepEqual(view.ids(), []);
+  } finally { vi.useRealTimers(); }
+});
+
+test('dismissal is local, cannot hide uncertain tasks, and repeated polls never revive notices', () => {
+  const view = feedback();
+  const failed = Array.from({ length: 5 }, (_, i) => ({ state: 'failed', error: 'timeout', requestId: i }));
+  const uncertain = { state: 'unknown', requestId: 'pending' };
+  view.update();
+  view.update(...failed, uncertain);
+  assert.deepEqual(view.ids(), ['pending', 0, 1, 2]);
+  view.dismiss('pending');
+  view.dismiss(1);
+  assert.deepEqual(view.ids(), ['pending', 0, 2]);
+  view.update(...structuredClone(failed), uncertain);
+  assert.deepEqual(view.ids(), ['pending', 0, 2]);
+});
+
+test('disconnect or a new connection clears notices and timers and establishes a new baseline', () => {
+  vi.useFakeTimers();
+  try {
+    const view = feedback();
+    const tasks = ['failed', 'saved', 'cancelled'].map(state => ({ state, requestId: state }));
+    view.update();
+    view.update(...tasks);
+    assert.equal(vi.getTimerCount(), 2);
+    const batch = Array.from({ length: 4 }, (_, i) => ({ requestId: i, state: 'saved' }));
+    view.update(...batch, ...tasks);
+    assert.deepEqual(view.ids(), [0, 1, 2, 'failed']);
+    assert.equal(vi.getTimerCount(), 3);
+    view.reset(offline);
+    assert.deepEqual(view.ids(), []);
+    assert.equal(vi.getTimerCount(), 0);
+    view.update(...tasks);
+    assert.deepEqual(view.ids(), []);
+    view.update(...tasks, { requestId: 'next', state: 'saved' });
+    const changed = { ...online, connectionId: 'another', tasks };
+    view.reset(changed);
+    assert.deepEqual(view.ids(), []);
+    assert.equal(vi.getTimerCount(), 0);
+    view.reset({ ...changed, tasks: [{ requestId: 'next', state: 'saved' }] });
+    assert.deepEqual(view.ids(), ['next']);
+    view.reset(offline);
+  } finally { vi.useRealTimers(); }
 });
 
 test('panel template labels, accessible names and placeholders exist in both locales', async () => {

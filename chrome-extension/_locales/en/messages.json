@@ -3,7 +3,7 @@
     "message": "OmniFlow Image Collector"
   },
   "description": {
-    "message": "Right-click or drag web images to save them in an OmniFlow folder."
+    "message": "Browse OmniFlow files and folders in the side panel. Right-click or drag web images to save them."
   },
   "action": {
     "message": "Collect images in OmniFlow"

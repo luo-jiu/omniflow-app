@@ -36,6 +36,46 @@ export function locationOf(value, expected) {
   return { ...ids(value), libraryName: value.libraryName, path: value.path }
 }
 
+const treeThemes = /^(?:material|outline|minimal-(?:(?:colored-outline|soft-fill|full-fill|inner-tint)-)?(?:light|dark))$/
+
+function treeEntry(item, mixed) {
+  const { type, id, name, icon } = item ?? {}
+  const file = mixed && type === 'file'
+  requireValid(typeof name === 'string' && name.trim() && name.length <= (file ? 512 + 1 + 80 : 512)
+    && !/[\\/\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(name) && !/^\.\.?$/.test(name.trim()), 'internalError')
+  if (!mixed) {
+    requireValid(type === undefined && validId(id), 'internalError')
+    return { id, name }
+  }
+  requireValid(typeof icon === 'string', 'internalError')
+  if (file) {
+    requireValid(/^[a-z0-9_-]{1,48}$/.test(icon) && !icon.startsWith('folder-'), 'internalError')
+    return { type, name, icon }
+  }
+  requireValid(type === 'dir' && validId(id) && /^folder-(base|comic|gallery|asmr|audio|video)$/.test(icon), 'internalError')
+  return { type, id, name, icon }
+}
+
+export function folderPage(reply, { libraryId, parentId }) {
+  const location = locationOf(reply.location)
+  requireValid(location.libraryId === libraryId && (parentId === undefined || location.parentId === parentId), 'internalError')
+  // Older desktops ignore includeFiles and return only folders.
+  const mixed = Object.hasOwn(reply, 'entries')
+  const key = mixed ? 'entries' : 'folders'
+  const items = reply[key]
+  requireValid(Array.isArray(items) && items.length <= 50, 'internalError')
+  const page = { location, [key]: Array.from(items, item => treeEntry(item, mixed)) }
+  if (mixed && reply.iconTheme !== undefined) {
+    requireValid(typeof reply.iconTheme === 'string' && treeThemes.test(reply.iconTheme), 'internalError')
+    page.iconTheme = reply.iconTheme
+  }
+  if (reply.next !== undefined) {
+    requireValid(typeof reply.next === 'string' && reply.next.trim() && reply.next.length <= 4096, 'internalError')
+    page.next = reply.next
+  }
+  return page
+}
+
 export function taskOf(value, requestId) {
   requireValid(uuid(value?.requestId) && (!requestId || value.requestId === requestId)
     && validId(value.libraryId) && validId(value.parentId) && Number.isFinite(value.createdAt)

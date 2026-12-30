@@ -1,4 +1,6 @@
-// Only the public projection crosses Native Messaging. Staged paths, node IDs and
+import type { DirectoryMenuIconTheme } from './directory-menu';
+
+// Only the public projection crosses Native Messaging. Staged paths, file IDs and
 // upload proofs belong to the signed-in desktop workspace.
 export const collectorErrors = [
   'invalidRequest', 'versionMismatch', 'desktopOffline', 'notSignedIn', 'notConnected',
@@ -19,6 +21,15 @@ export interface StagedImage {
 }
 export interface CollectorLibrary { id: number; name: string }
 export interface CollectorFolder { id: number; name: string }
+export type CollectorTreeEntry =
+  | { type: 'dir'; id: number; name: string; icon: string }
+  | { type: 'file'; name: string; icon: string };
+export function isCollectorTreeName(name: unknown, type: CollectorTreeEntry['type'] = 'dir'): name is string {
+  // A file's display name can include the separately stored suffix.
+  return typeof name === 'string' && name.length <= (type === 'file' ? 512 + 1 + 80 : 512)
+    && !!name.trim() && !/[\\/\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(name) && !/^\.\.?$/u.test(name.trim());
+}
+
 export interface CollectorTarget { libraryId: number; parentId: number }
 export interface CollectorLocation extends CollectorTarget { libraryName: string; path: string }
 export interface CollectorProof { uploadId: string; storageKey: string; fileSize: number }
@@ -31,7 +42,7 @@ export type CollectorUploadResult =
 export type CollectorSave = CollectorTarget & { action: 'save'; requestId: string; source: string };
 export type CollectorCommand =
   | { action: 'libraries'; cursor?: number }
-  | { action: 'folders'; libraryId: number; parentId?: number; cursor?: string }
+  | { action: 'folders'; libraryId: number; parentId?: number; cursor?: string; includeFiles?: true }
   | ({ action: 'resolve' } & CollectorTarget)
   | CollectorSave
   | { action: 'tasks' }
@@ -52,6 +63,7 @@ export type CollectorReply =
   | CollectorRejected
   | { ok: true; libraries: CollectorLibrary[]; next?: number }
   | { ok: true; location: CollectorLocation; folders?: CollectorFolder[]; next?: string }
+  | { ok: true; location: CollectorLocation; entries: CollectorTreeEntry[]; iconTheme?: DirectoryMenuIconTheme; next?: string }
   | { ok: true; task: CollectorTask }
   | { ok: true; tasks: CollectorTask[] }
   | { ok: true; connectionId: string; accountScope: string }

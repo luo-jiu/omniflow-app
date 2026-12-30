@@ -172,7 +172,9 @@ export function createCollection(
     guard();
     switch (command.action) {
       case 'libraries': return { ok: true, ...await listCollectorLibraries(command.cursor) };
-      case 'folders': return { ok: true, ...await listCollectorFolders(command.libraryId, command.parentId, command.cursor) };
+      case 'folders': return {
+        ok: true, ...await listCollectorFolders(command.libraryId, command.parentId, command.cursor, command.includeFiles),
+      };
       case 'resolve': return { ok: true, location: await resolveCollectorLocation(command) };
       case 'tasks': return {
         ok: true, tasks: [...entries.values()].filter(entry => entry.accountScope === scope && !entry.admission)

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { expect, it } from 'vitest'
 import { collectorErrors } from '@/shared/chrome-collector'
+import { DIRECTORY_MENU_ICON_THEMES } from '@/shared/directory-menu'
+import { buildTreeIcons, treeIconSymbol } from './build-tree-icons.mjs'
 import { ORIGIN } from '../../electron/service/chrome-collector/transport-protocol.mjs'
 import { native } from '../../chrome-extension/worker-native.js'
 import { messages } from '../../chrome-extension/panel-i18n.js'
@@ -26,12 +28,36 @@ it('fills the Chrome toolbar slot at each scale while retaining transparent corn
   }
 })
 
-it('ships the default desktop tree icons inside the standalone extension', () => {
-  const css = readFileSync(new URL('../../chrome-extension/panel.css', import.meta.url), 'utf8')
-  for (const icon of ['folder-base.svg', 'folder-base-open.svg']) {
-    const desktop = readFileSync(new URL('../../src/assets/icons/material/' + icon, import.meta.url))
-    expect(readFileSync(new URL('../../chrome-extension/' + icon, import.meta.url))).toEqual(desktop)
-    expect(css).toContain(icon)
+it('ships the exact desktop tree sprite with unique IDs and symbol-local gradients', async () => {
+  const svg = readFileSync(new URL('../../chrome-extension/tree-icons.svg', import.meta.url), 'utf8')
+  expect(svg).toBe(await buildTreeIcons())
+  const ids = [...svg.matchAll(/\bid="([^"]+)"/g)].map(match => match[1])
+  expect(new Set(ids).size).toBe(ids.length)
+  const icons = new Map([...svg.matchAll(/<symbol id="([^"]+)"[^>]*>(.*?)<\/symbol>/g)].map(m => [m[1], m[2]]))
+  for (const body of icons.values()) {
+    for (const [, ref] of body.matchAll(/url\(#([^)]+)\)/g)) expect(body).toContain('id="' + ref + '"')
+  }
+  for (const theme of DIRECTORY_MENU_ICON_THEMES) {
+    for (const kind of ['base', 'comic', 'asmr', 'audio', 'video', 'gallery']) {
+      const key = theme + '-folder-' + kind
+      expect(icons.has(key) && icons.has(key + '-open'), key).toBe(true)
+    }
+  }
+  for (const key of ['material-kotlin', 'material-maven', 'minimal-full-fill-dark-folder-comic']) {
+    expect(icons.get(key)).toContain('url(#' + key + '--')
+  }
+  for (const mode of ['light', 'dark']) {
+    for (const type of ['generic', 'text', 'image', 'audio', 'video', 'pdf']) {
+      expect(icons.has('minimal-' + mode + '-file-' + type)).toBe(true)
+    }
+  }
+  expect(svg).not.toMatch(/-archive|cc-switch|<script|<image|href=/)
+})
+
+it('refuses active content, remote paints and dangling gradient references during icon export', () => {
+  for (const body of ['<script/>', '<path onload="x"/>', '<path fill="url(https://example.invalid/x)"/>',
+    '<path fill="url(#absent)"/>', '<path style="fill:blue"/>']) {
+    expect(() => treeIconSymbol('example', '<svg viewBox="0 0 16 16">' + body + '</svg>')).toThrow()
   }
 })
 

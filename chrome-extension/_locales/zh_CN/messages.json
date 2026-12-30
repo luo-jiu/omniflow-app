@@ -3,7 +3,7 @@
     "message": "OmniFlow 图片收集"
   },
   "description": {
-    "message": "右键或拖放网页图片，保存到 OmniFlow 目录。"
+    "message": "在侧栏浏览 OmniFlow 文件和文件夹，右键或拖放保存网页图片。"
   },
   "action": {
     "message": "在 OmniFlow 中收集图片"
