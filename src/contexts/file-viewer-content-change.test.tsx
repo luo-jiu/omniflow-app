@@ -26,6 +26,76 @@ function Probe() { viewer = React.useContext(FileViewerContext)!; return null; }
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.resetAllMocks(); });
 
 describe('file viewer external content changes', () => {
+  it('only switches to a retained comic and starts a fresh reader after a real close', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    const open = () => viewer.setFileUrl('comic://library/3/node/9', '夜行', 'comic', 9, {
+      tabTypeLabel: 'COMIC',
+    });
+    act(() => open());
+    const reader = viewer.tabs[0];
+    act(() => open());
+    expect(viewer.tabs[0]).toBe(reader);
+    act(() => viewer.setFileUrl('comic-archive://library/3/node/8', '分卷', 'comic_archive', 8));
+    act(() => open());
+    expect(viewer.activeTabId).toBe('node:9');
+    expect(viewer.tabs[0]).toBe(reader);
+    expect(reader).toMatchObject({ id: 'node:9', viewerGeneration: 0, reloadToken: 0 });
+    expect(viewer.tabs).toHaveLength(2);
+    expect(mocks.recordRecent).toHaveBeenCalledTimes(2);
+    await act(async () => { await viewer.closeTab('node:9'); });
+    act(() => open());
+    expect(viewer.tabs[1]).not.toBe(reader);
+    expect(viewer.tabs[1].id).toBe('node:9');
+    expect(mocks.recordRecent).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['asmr', 'gallery', 'pdf', 'text', 'spreadsheet', 'image', 'audio', 'video'] as const)(
+    'keeps the live %s tab, its source and its return path on an ordinary repeat open', async type => {
+      await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+      const target = { fileUrl: 'gallery-archive://library/3/node/8', fileName: '原目录', fileType: 'gallery_archive' as const, nodeId: 8 };
+      const url = type === 'asmr' || type === 'gallery' ? type + '://library/3/node/9' : 'https://storage.test/9?signature=one';
+      act(() => viewer.setFileUrl(url, 'item', type, 9, { returnTarget: target }));
+      const live = viewer.tabs[0];
+      act(() => viewer.setFileUrl(target.fileUrl, target.fileName, target.fileType, target.nodeId));
+      act(() => viewer.setFileUrl(url.replace('signature=one', 'signature=two'), 'item', type, 9));
+      expect(viewer.activeTabId).toBe('node:9');
+      expect(viewer.tabs[0]).toBe(live);
+      expect(viewer.tabs[0].returnTarget?.nodeId).toBe(8);
+      expect(viewer.fileState.fileUrl).toBe(url);
+      expect(mocks.recordRecent).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('still accepts a revision change, a folder mode change and an explicit replacement', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('old', 'file.md', 'text', 9, { contentRevision: 'v1' }));
+    act(() => viewer.setFileUrl('new', 'file.md', 'text', 9, { contentRevision: 'v2' }));
+    expect(viewer.tabs[0]).toMatchObject({ fileUrl: 'new', contentRevision: 'v2' });
+    act(() => viewer.setFileUrl('audio-folder://library/3/node/7', 'music', 'audio_archive', 7));
+    act(() => viewer.setFileUrl('audio-archive://library/3/node/7', 'music', 'audio_archive', 7));
+    expect(viewer.tabs[1].fileUrl).toBe('audio-archive://library/3/node/7');
+    act(() => viewer.setFileUrl('replacement', 'file.md', 'text', 9, { replaceTabId: 'node:7' }));
+    expect(viewer.tabs).toHaveLength(1);
+    expect(viewer.tabs[0].fileUrl).toBe('replacement');
+  });
+
+  it('rebinds a video when switching between standalone and a collection even at the same URL', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    const videoPlaylist = {
+      id: 'series', title: 'series', items: [{ nodeId: 9, libraryId: 3, title: 'ep1' }],
+      source: { kind: 'video_archive_collection' as const, libraryId: 3, nodeId: 15 },
+    };
+    act(() => viewer.setFileUrl('unit', 'ep1.mp4', 'video', 9));
+    act(() => viewer.setFileUrl('unit', 'ep1.mp4', 'video', 9, { videoPlaylist }));
+    expect(floatingVideoService.releaseForTab).toHaveBeenCalledWith('node:9');
+    expect(viewer.tabs[0].viewerGeneration).toBe(1);
+    const player = viewer.tabs[0];
+    act(() => viewer.setFileUrl('renewed', 'ep1.mp4', 'video', 9, { videoPlaylist }));
+    expect(viewer.tabs[0]).toBe(player);
+    act(() => viewer.setFileUrl('unit', 'ep1.mp4', 'video', 9));
+    expect(viewer.tabs[0]).toMatchObject({ viewerGeneration: 2, videoPlaylist: null });
+  });
+
   it('protects unsaved edits and refreshes a background local tab without activating it', async () => {
     await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
     act(() => viewer.setFileUrl('local', 'local.txt', 'text', null));

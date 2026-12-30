@@ -198,12 +198,12 @@ export function focusWorkspacePane(layout: WorkspaceTabLayout, windowId: string,
 }
 
 /** A tree-open while a split is active fills its right pane. Displaced content stays open. */
-export function openWorkspaceContent(layout: WorkspaceTabLayout, windowId: string, contentId: string): WorkspaceTabLayout {
+export function openWorkspaceContent(layout: WorkspaceTabLayout, windowId: string, contentId: string, mode?: 'focus-existing'): WorkspaceTabLayout {
   const window = layout.windows[windowId];
   if (!window) return layout;
   const active = window.tabs.find(tab => tab.id === window.activeId);
   const owner = locateWorkspaceTab(layout, contentId);
-  if (!active?.split || owner?.tab === active) {
+  if (!active?.split || owner?.tab === active || (owner && mode === 'focus-existing')) {
     if (owner) return focusWorkspacePane(layout, owner.windowId, owner.tab.id, owner.tab.left === contentId ? 'left' : 'right');
     const tab = singleWorkspaceTab(contentId);
     return withWindow(layout, windowId, { tabs: [...window.tabs, tab], activeId: tab.id });

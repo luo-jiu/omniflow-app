@@ -4,6 +4,17 @@ import { completedWorkspaceTabOrder, activateWorkspaceTab, beginWorkspaceSplit, 
 const initial = () => createWorkspaceTabLayout(['comic', 'note', 'gallery'], 'gallery');
 
 describe('workspace tab placement', () => {
+  it('focuses a reader in its original window and pane when reopened from a split archive', () => {
+    const reader = moveWorkspaceTab(initial(), 'comic', 'aux', null);
+    const split = openWorkspaceContent(beginWorkspaceSplit(reader, 'aux', 'comic'), 'aux', 'book');
+    const archive = openWorkspaceContent(beginWorkspaceSplit(split, 'main', 'gallery'), 'main', 'other');
+    const switched = openWorkspaceContent(archive, 'main', 'comic', 'focus-existing');
+    expect(switched.windows.main).toEqual(archive.windows.main);
+    expect(switched.windows.aux.tabs[0]).toMatchObject({ left: 'comic', right: 'book', focus: 'left' });
+    const next = openWorkspaceContent(switched, 'main', 'new', 'focus-existing');
+    expect(locateWorkspaceTab(next, 'new')?.tab).toMatchObject({ left: 'gallery', right: 'new' });
+  });
+
   it('protects both active panes and each auxiliary selection, including under a hidden main rail', () => {
     const group = beginWorkspaceSplit(initial(), 'main', 'gallery');
     const pair = openWorkspaceContent(group, 'main', 'image');

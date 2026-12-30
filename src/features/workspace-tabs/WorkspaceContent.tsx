@@ -10,7 +10,9 @@ export function WorkspaceContent({ id, windowId, host, focused, surfaces, toolba
   id: string; windowId: string; host: Window; focused: boolean; surfaces: WorkspaceSurfaces;
   backdrop?: WorkspaceBackdropTarget | null;
   immersiveViewers?: boolean;
-  toolbar: HTMLDivElement | null; routeOpen: (id: string, win: string, replaceId?: string | null) => string; children: ReactNode;
+  toolbar: HTMLDivElement | null;
+  routeOpen: (id: string, win: string, replaceId?: string | null, mode?: 'focus-existing') => string;
+  children: ReactNode;
 }) {
   const workspace = useContext(LibraryWorkspaceControlsContext);
   const controls = useMemo(() => ({
@@ -27,8 +29,12 @@ export function WorkspaceContent({ id, windowId, host, focused, surfaces, toolba
       ...viewer,
       activeTabId: tab ? id : viewer.activeTabId,
       fileState: tab ?? viewer.fileState,
+      activateTab(tabId) {
+        routeOpen(tabId, windowId, undefined, 'focus-existing');
+        viewer.activateTab(tabId);
+      },
       setFileUrl(url, name, type, nodeId, options) {
-        if (url) routeOpen(resolveFileTabId(url, nodeId), windowId, options?.replaceTabId);
+        if (url) routeOpen(resolveFileTabId(url, nodeId), windowId, options?.replaceTabId, 'focus-existing');
         viewer.setFileUrl(url, name, type, nodeId, options);
       },
       reloadActiveTab: () => viewer.reloadActiveTab(id),

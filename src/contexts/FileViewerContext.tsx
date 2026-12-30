@@ -4,6 +4,7 @@ import { isViewerContributionId } from '@/shared/viewer-contribution-id';
 import { defaultViewerId, viewerRegistry, viewerMatches, resolveViewerContribution } from '@/features/file-viewer/contributions/viewer-registry';
 import { readViewerAssociation, saveViewerAssociation } from '@/features/file-viewer/contributions/viewer-associations';
 import { viewerSessionRegistry } from '@/features/file-viewer/session/viewer-session-runtime';
+import { markReclaimedReader } from '@/features/file-viewer/session/reader-wake';
 import React, { useState, useEffect, ReactNode } from 'react';
 import {
   FileViewerContext,
@@ -96,6 +97,26 @@ function normalizeVideoSubtitleSources(
   }));
 }
 
+function sameVideoSource(tab: FileViewerTab, options?: FileViewerOpenOptions) {
+  const previous = tab.videoPlaylist;
+  const next = options?.videoPlaylist;
+  return (tab.videoMediaNodeId ?? tab.nodeId) === (options?.videoMediaNodeId ?? tab.nodeId)
+    && previous?.source?.libraryId === next?.source?.libraryId
+    && previous?.source?.nodeId === next?.source?.nodeId
+    && (previous?.source != null || previous?.id === next?.id);
+}
+
+function canResumeTab(tab: FileViewerTab, url: string, options?: FileViewerOpenOptions) {
+  if (options?.replaceTabId || options?.viewerId || options?.recordRecent === false) return false;
+  if (options && 'contentRevision' in options && normalizeContentRevision(options.contentRevision) !== tab.contentRevision) return false;
+  if (tab.fileType === 'video') {
+    if (options?.videoAutoPlay || options?.videoTransitionRatio != null) return false;
+    return sameVideoSource(tab, options);
+  }
+  // Folder playback and a music archive share a file type, but not a view.
+  return tab.fileType !== 'audio_archive' || tab.fileUrl === url;
+}
+
 function normalizeVideoPlaylist(
   playlist: FileViewerVideoPlaylist | null | undefined,
 ): FileViewerVideoPlaylist | null {
@@ -122,6 +143,7 @@ function normalizeVideoPlaylist(
     id: String(playlist.id || ''),
     title: String(playlist.title || ''),
     items,
+    openedFromCollection: playlist.openedFromCollection === true,
     total: Number.isFinite(Number(playlist.total)) && Number(playlist.total) >= 0
       ? Number(playlist.total)
       : null,
@@ -374,14 +396,24 @@ export const FileViewerProvider: React.FC<{
     floatingVideoService.trimIdleDecoders(tab.id);
     // Playlist autoplay belongs to the original open. Waking a paused episode must stay quiet.
     if (!tab.videoAutoPlay) return;
+    const pausedTab = { ...tab, videoAutoPlay: false };
+    markReclaimedReader(pausedTab);
     setViewerState(previous => {
       const index = previous.tabs.indexOf(tab);
       if (index < 0) return previous;
       const tabs = [...previous.tabs];
-      tabs[index] = { ...tab, videoAutoPlay: false };
+      tabs[index] = pausedTab;
       return { ...previous, tabs, fileState: previous.activeTabId === tab.id ? toFileState(tabs[index]) : previous.fileState };
     });
   }, []);
+
+  const activateTab = (tabId: string) => {
+    setViewerState(prev => {
+      const targetTab = prev.tabs.find(tab => tab.id === tabId);
+      if (!targetTab || prev.activeTabId === tabId) return prev;
+      return { ...prev, activeTabId: tabId, fileState: toFileState(targetTab) };
+    });
+  };
 
   const setFileUrl = (
     url: string | null,
@@ -400,6 +432,15 @@ export const FileViewerProvider: React.FC<{
     }
 
     const tabId = resolveFileTabId(url, nodeId);
+    const currentTab = tabsRef.current.find(tab => tab.id === tabId);
+    // A bare URL change on the active resource is a refresh. Navigating back to
+    // a background tab with a newly signed link must leave its live viewer alone.
+    const refreshActive = !options && viewerState.activeTabId === tabId && currentTab?.fileUrl !== url;
+    if (!refreshActive && libraryId && nodeId && currentTab?.libraryId === libraryId && currentTab.nodeId === nodeId
+      && fileType && currentTab.fileType === fileType && canResumeTab(currentTab, url, options)) {
+      activateTab(tabId);
+      return;
+    }
     const replaceTabId = options?.replaceTabId && !localEditPending(options.replaceTabId) ? options.replaceTabId : null;
     const videoTransition = fileType === 'video' && replaceTabId && replaceTabId !== tabId
       && typeof options?.videoTransitionRatio === 'number' && Number.isFinite(options.videoTransitionRatio)
@@ -407,11 +448,11 @@ export const FileViewerProvider: React.FC<{
       : undefined;
     const association = viewerAccountScope && libraryId && nodeId
       ? readViewerAssociation(viewerAccountScope, libraryId, { fileName, fileType, libraryId, nodeId }) : undefined;
-    const currentTab = tabsRef.current.find(tab => tab.id === tabId);
     const requestedViewerId = isViewerContributionId(options?.viewerId) ? options.viewerId : currentTab?.viewerId ?? association;
     const defaultId = defaultViewerId({ fileType, fileName });
     const changesViewer = currentTab && (currentTab.viewerId ?? defaultViewerId(currentTab)) !== (requestedViewerId ?? defaultId);
-    if (changesViewer && currentTab.libraryId) {
+    const changesVideoSource = currentTab?.fileType === 'video' && fileType === 'video' && !sameVideoSource(currentTab, options);
+    if ((changesViewer || changesVideoSource) && currentTab?.libraryId) {
       viewerSessionRegistry.captureAndDetachTab(currentTab.libraryId, tabId);
       releaseMediaForTab(tabId);
     }
@@ -440,7 +481,7 @@ export const FileViewerProvider: React.FC<{
         fileName,
         fileType,
         viewerId: nextViewerId,
-        viewerGeneration: (baseTab?.viewerGeneration ?? 0) + (generationChanged ? 1 : 0),
+        viewerGeneration: (baseTab?.viewerGeneration ?? 0) + (generationChanged || changesVideoSource ? 1 : 0),
         tabTypeLabel: options?.tabTypeLabel ?? null,
         returnTarget,
         videoMediaNodeId: fileType === 'video' ? normalizePositiveId(options?.videoMediaNodeId) ?? undefined : undefined,
@@ -479,7 +520,7 @@ export const FileViewerProvider: React.FC<{
       if (existingIndex >= 0) {
         nextTabs[existingIndex] = {
           ...nextTab,
-          // 若调用者未显式透传 returnTarget，则默认清空，避免历史来源残留。
+          // 切换来源时不沿用旧的返回目标。
           returnTarget,
           // loading 由 setLoading 统一维护，防止打开同 tab 时闪烁。
           loading: existingTab?.loading ?? false,
@@ -542,20 +583,6 @@ export const FileViewerProvider: React.FC<{
       };
     });
   }, []);
-
-  const activateTab = (tabId: string) => {
-    setViewerState(prev => {
-      const targetTab = prev.tabs.find(tab => tab.id === tabId) || null;
-      if (!targetTab) {
-        return prev;
-      }
-      return {
-        ...prev,
-        activeTabId: tabId,
-        fileState: toFileState(targetTab),
-      };
-    });
-  };
 
   const closingViewer = (tab: FileViewerTab | undefined) => {
     if (!tab) return { viewerKind: null };

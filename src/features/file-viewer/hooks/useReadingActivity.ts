@@ -1,5 +1,5 @@
 import { Toast } from '@douyinfe/semi-ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import {
   consumeActivityJump, loadActivitySummary, prepareReadingActivity, reportActivity, useActivityJump,
@@ -8,6 +8,7 @@ import {
 import { useI18n } from '@/shared/i18n/react';
 import { ApiResponseError } from '@/service/request/api-error';
 import { subscribeActivity } from '@/features/personal-activity/services/changes';
+import { ReaderWakeContext } from '../session/reader-wake';
 
 const DWELL_MS = 2000;
 const COMIC_SETTLE_MS = 300;
@@ -39,6 +40,8 @@ interface ReadingOptions {
   waitForInitialRestore?: () => Promise<unknown>;
   totalItems?: number;
   manualOnly?: boolean;
+  /** Reset the book to its first page when a retained session no longer has a valid position. */
+  restartComic?: () => void;
   /** Scrolling within the same painted page can be part of reading it. */
   keepDwellOnSamePage?: boolean;
   generation?: string | number;
@@ -125,7 +128,8 @@ function observeReading(element: HTMLElement, read: () => ActivityAnchor | undef
       if (!visible()) return;
       const current = read();
       if (!current) return;
-      if (JSON.stringify(current) !== JSON.stringify(initial)) {
+      const sameComicPage = keepDwellOnSamePage && initial.kind === 'comic' && current.kind === 'comic' && current.page === initial.page;
+      if (!sameComicPage && JSON.stringify(current) !== JSON.stringify(initial)) {
         restart();
         return;
       }
@@ -231,10 +235,13 @@ export function useReadingActivity(options: ReadingOptions) {
   const { t } = useI18n();
   const { focused, window } = useWorkspaceViewerInput();
   const { accountScope, libraryId, workId, itemId, active, ready, pageKey, waitForInitialRestore, totalItems, keepDwellOnSamePage } = options;
+  const comic = !!options.restartComic;
   const latest = useRef(options);
   latest.current = options;
   const scope = accountScope && libraryId && workId
     ? JSON.stringify([accountScope, libraryId, workId, options.generation]) : '';
+  const [mountedScope] = useState(scope);
+  const waking = useContext(ReaderWakeContext) && mountedScope === scope;
   const pending = useActivityJump(scope ? libraryId : undefined, scope ? workId : undefined);
   const jump = pending?.workId === workId ? pending : undefined;
   const [initial, setInitial] = useState<{ scope: string; summary?: ActivitySummary; restored: boolean }>();
@@ -266,9 +273,11 @@ export function useReadingActivity(options: ReadingOptions) {
   }, [interact]);
   // Resolve the page measured on the animation frame after the input, even
   // if React has not installed that page's observer yet.
-  const resolveComicScroll = useCallback((pageId: number) => {
+  const resolveComicScroll = useCallback((pageId: number, cancelRestore?: () => void) => {
     const until = navigation.current.scrollUntil;
-    if (until && Date.now() <= until) navigateComic(pageId);
+    if (!until || Date.now() > until) return;
+    cancelRestore?.();
+    navigateComic(pageId);
   }, [navigateComic]);
 
   useEffect(() => {
@@ -298,14 +307,24 @@ export function useReadingActivity(options: ReadingOptions) {
     if (!scope || !active || !libraryId || !workId || settled === scope) return;
     let disposed = false;
     const restore = Promise.resolve(waitForInitialRestore?.());
-    void restore.then(() => { if (!disposed) setRestoredScope(scope); });
-    void Promise.all([
-      loadActivitySummary(libraryId, workId).catch(() => undefined), restore,
-    ]).then(([summary, source]) => {
+    const load = () => (comic ? loadActivitySummary(libraryId, workId, undefined, true) : loadActivitySummary(libraryId, workId))
+      .catch(() => undefined);
+    const pendingSummary = waking ? undefined : load();
+    void restore.then(async source => {
+      if (disposed) return;
+      setRestoredScope(scope);
+      // Only a successfully restored, still-open tab owns its exact place.
+      // A mark can still navigate it, and the next real interaction can record.
+      if (waking && source === 'warm') {
+        block.current = true;
+        setSettled(scope);
+        return;
+      }
+      const summary = await (pendingSummary ?? load());
       if (!disposed) setInitial({ scope, summary, restored: source === 'warm' || source === 'cold' });
     });
     return () => { disposed = true; };
-  }, [active, scope, settled, libraryId, workId, waitForInitialRestore]);
+  }, [active, scope, settled, libraryId, workId, waitForInitialRestore, comic, waking]);
 
   useEffect(() => {
     if (!scope || !active || !ready) return;
@@ -327,13 +346,19 @@ export function useReadingActivity(options: ReadingOptions) {
     if (previous?.anchor && previous.itemId) {
       const result = options.locate(previous.itemId, previous.anchor, false);
       if (result === 'pending') return;
-      if (result === 'invalid') block.current = true;
+      if (result === 'invalid') options.restartComic?.();
+      // Arriving at a saved comic page must not bump recency, consume a
+      // completed work or replace a more precise offset before interaction.
+      if (result === 'invalid' || comic) block.current = true;
+    } else if (comic && previous && (previous.completed || previous.clearVersion || initial.restored)) {
+      options.restartComic?.();
+      block.current = true;
     } else if (initial.restored && (previous?.clearVersion || previous?.generation || !previous)) {
       // Never republish a retained warm position immediately after a clear.
       block.current = true;
     }
     setSettled(scope);
-  }, [scope, active, ready, jump, settled, restoredScope, initial, options, t]);
+  }, [scope, active, ready, jump, settled, restoredScope, initial, options, comic, t]);
 
   useEffect(() => {
     if (!scope || !active || !ready || !focused || !window || !itemId || !libraryId || !workId || jump) {
@@ -346,7 +371,12 @@ export function useReadingActivity(options: ReadingOptions) {
     if (!element?.ownerDocument?.defaultView) return;
     const id = session.current;
     const target = { libraryId, workId, itemId };
-    return observeReading(element, () => keepDwellOnSamePage && block.current ? undefined : latest.current.read(), (anchor, navigated) => {
+    const read = () => {
+      if (waking && settled !== scope) return;
+      if ((comic || keepDwellOnSamePage || waking) && block.current) return;
+      return latest.current.read();
+    };
+    return observeReading(element, read, (anchor, navigated) => {
       if (settled !== scope || block.current || id !== session.current) return;
       const key = JSON.stringify([itemId, anchor]);
       if (lastReported.current === key) return;
@@ -357,8 +387,12 @@ export function useReadingActivity(options: ReadingOptions) {
         if (navigated && (!(error instanceof ApiResponseError) || error.status !== 400)) return;
         if (id === session.current && lastReported.current === key) lastReported.current = '';
       });
-    }, interact, keepDwellOnSamePage, () => prepareReadingActivity(target, id), navigation.current, itemId);
-  }, [scope, epoch, active, ready, focused, window, pageKey, itemId, libraryId, workId, jump, settled, interact, totalItems, keepDwellOnSamePage]);
+    }, () => {
+      // The comic reader resolves its own real scroll/flip destination.
+      // Wheel momentum or panning a zoomed page alone does not count.
+      if (!comic) interact();
+    }, keepDwellOnSamePage, () => prepareReadingActivity(target, id), navigation.current, itemId);
+  }, [scope, epoch, active, ready, focused, window, pageKey, itemId, libraryId, workId, jump, settled, interact, totalItems, keepDwellOnSamePage, comic, waking]);
 
   return { target, interact, navigateComic, resolveComicScroll };
 }

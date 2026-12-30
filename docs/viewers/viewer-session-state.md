@@ -32,6 +32,10 @@ Viewer Session 治理需要同时解决以下问题：
 
 `FileViewerContext` 保存打开的标签，`AppMain` 用 `useRetainedViewers` 渲染可见和近期使用的实例。恢复工作区时按需挂载。休眠保留标签，切回时重建查看器。显式刷新继续由 `reloadToken` 控制。
 
+在同一资料库再次普通打开相同节点、查看器和媒体来源时，只激活原标签。保留当前临时链接、阅读或播放现场、返回路径及最近打开时间。手动刷新、切换查看器、切集、替换内容和显式标记各走原来的入口。目录播放和音乐归档，以及独立视频和合集中的同一集，分别核对来源。
+
+省内存回收后，[唤醒标识](../../src/features/file-viewer/session/reader-wake.ts)只跟随仍打开的原标签。漫画、图集、PDF、文本和视频成功恢复有效的内存快照后，个人历史不会再覆盖这个位置。没有可用快照时仍可读取已保存进度。真正关闭后再次打开同一节点会创建新标签。标记跳转优先于自动恢复。
+
 `ViewerHotAccessOrderOwner` 单独维护访问顺序和进入后台的单调时间，不为 LRU 重排 DOM。`WorkspaceSurfaces` 把不可见面板移入隐藏容器前通过 `ViewerParking` 捕获几何现场，避免隐藏后的零尺寸覆盖阅读位置。
 
 ### 2.2 工作区缓存只保存 tab 事实
@@ -52,10 +56,10 @@ Viewer Session 治理需要同时解决以下问题：
 | --- | --- | --- | --- | --- |
 | Image | 有 | 公共 registry：缩放、比例/绝对平移、旋转 | 无 | adapter/codec 已接入，并通过 Electron 真实图片样本验收 |
 | Audio | 有，播放由全局音频服务持有 | 公共 registry，支持重建 UI | 无 | 播放或暂停的当前歌曲以及切歌请求受保护 |
-| Video | 有；视频元素由全局服务保活 | 公共 registry：播放进度投影、倍速、字幕开关/来源/样式、操作台 | `viewMeta` 播放进度 | 媒体 DOM 和 URL 始终由服务层拥有，不进入 snapshot |
+| Video | 有，视频元素由全局服务保活 | 公共 registry 记录播放进度投影、倍速、字幕开关、来源、样式及操作台 | 个人播放位置 | 媒体 DOM 和 URL 始终由服务层拥有，不进入 snapshot |
 | PDF | 有 | 公共 registry：页码、缩放、滚动、比例、页锚点 | 设备 Cold | adapter/codec 已接入并通过 80 页 Electron 样本验收；跨重启自动化链路已启用，真实重启样本待验收 |
 | Text | 有 | 公共 registry：选区、顶部行、源码与 Markdown 预览滚动、字号、缩进宽度、换行 | IndexedDB dirty draft | adapter/codec 与 DraftStore 已接入并通过 Electron 草稿恢复、冲突和保存并发验收；后端稳定 revision 尚未提供 |
-| Comic | 有 | 公共 registry：页锚点、滚动降级、阅读/单双页模式、缩放、页间距、翻页变换 | `viewMeta` 阅读进度 | 页列表和临时图片链接重新加载 |
+| Comic | 有 | 公共 registry 记录页锚点、滚动位置、阅读方式、单双页、缩放、页间距和翻页变换 | 个人阅读位置 | 页列表和临时图片链接重新加载 |
 | Gallery | 有 | 公共 registry：详情节点、网格锚点 / 比例、图片变换 | 无 | adapter/codec 已接入；临时链接和 HEIC 预览不进入 snapshot |
 | ASMR | 有 | 公共 registry：稳定路径、选择、列表锚点/比例、播放节点和队列父目录 | `viewMeta` 仅承担集合元信息 | 目录列表、封面和临时音频链接重新加载；播放 owner 仍是全局音频服务 |
 | Video Archive | 有 | 公共 registry：卡片锚点、比例和绝对滚动 | 无 | 卡片、分页和临时封面/预览链接重新加载 |

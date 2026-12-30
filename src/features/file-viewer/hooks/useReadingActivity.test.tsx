@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ViewerInputContext } from '@/contexts/viewer-input.context';
 import type { ActivityMark, ActivitySummary, ActivityTarget } from '@/features/personal-activity';
 import { ApiResponseError } from '@/service/request/api-error';
+import { ReaderWakeContext } from '../session/reader-wake';
 import type { ActivityChange } from '@/features/personal-activity/services/changes';
 import { inReadingViewport, useReadingActivity } from './useReadingActivity';
 
@@ -38,6 +39,7 @@ const stage = Object.assign(new EventTarget(), {
   getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 500, right: 400 }),
 }) as unknown as HTMLElement;
 const locate = vi.fn<() => 'located' | 'invalid'>(() => 'located');
+const restartComic = vi.fn();
 const initial = { workId: 101, version: 'v1', clearVersion: 0 };
 const mark = {
   id: 3, itemId: 31, workId: 101, revision: 1, version: 'v1',
@@ -45,6 +47,8 @@ const mark = {
 } satisfies ActivityMark;
 let page: number, generation: number, active: boolean, ready: boolean, manualOnly: boolean, restored: 'warm' | 'none';
 let keepDwellOnSamePage: boolean;
+let comic: boolean;
+let waking: boolean;
 let navigateComic: ReturnType<typeof useReadingActivity>['navigateComic'];
 let resolveComicScroll: ReturnType<typeof useReadingActivity>['resolveComicScroll'];
 let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -54,13 +58,14 @@ function Reader() {
     libraryId: 5, accountScope: 'test', workId: 101, itemId: page + 20, active, ready,
     pageKey: page, generation, manualOnly, keepDwellOnSamePage, viewport: () => stage,
     read: () => ({ kind: 'comic', page, totalPages: 18 }), locate, waitForInitialRestore: wait,
+    restartComic: comic ? restartComic : undefined,
   }));
   return null;
 }
 async function render(concurrent = false) {
   const options = { unstable_isConcurrent: concurrent, createNodeMock: () => null };
   const element = <ViewerInputContext.Provider value={{ window: host as Window, focused: true, windowId: 'test' }}>
-    <Reader />
+    <ReaderWakeContext.Provider value={waking}><Reader /></ReaderWakeContext.Provider>
   </ViewerInputContext.Provider>;
   await act(async () => {
     if (renderer) renderer.update(element);
@@ -80,6 +85,8 @@ beforeEach(() => {
   restored = 'none';
   manualOnly = false;
   keepDwellOnSamePage = false;
+  comic = false;
+  waking = false;
   doc.visibilityState = 'visible';
   api.jump = undefined;
   api.consume.mockImplementation(() => {
@@ -236,6 +243,23 @@ it('records the same position under a fresh session after replacing content in p
   expect(api.report).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: second }));
 });
 
+it('waits for input after waking and does not carry the wake decision into another content generation', async () => {
+  waking = true;
+  restored = 'warm';
+  await render();
+  advance(3000);
+  expect(api.prepare).not.toHaveBeenCalled();
+  expect(api.report).not.toHaveBeenCalled();
+  emit(stage, 'wheel');
+  await act(async () => { emit(stage, 'scroll'); });
+  advance(2000);
+  expect(api.report).toHaveBeenCalledOnce();
+  generation++;
+  api.load.mockResolvedValue({ ...initial, itemId: 22, anchor: { kind: 'comic', page: 2 } });
+  await render();
+  expect(locate).toHaveBeenCalledWith(22, { kind: 'comic', page: 2 }, false);
+});
+
 it('does not publish a retained position after clear or let an in-flight timer recreate it', async () => {
   restored = 'warm';
   api.load.mockResolvedValue({ ...initial, generation: 2 });
@@ -254,7 +278,28 @@ it('does not publish a retained position after clear or let an in-flight timer r
   expect(api.report).toHaveBeenCalledOnce();
 });
 
+it.each(['completed', 'clear', 'removed', 'resume'])('does not rewrite a retained book after %s until an active turn', async scenario => {
+  comic = true;
+  restored = 'warm';
+  const anchor = { kind: 'comic' as const, page: 2, offsetRatio: 0.43 };
+  if (scenario === 'clear') api.load.mockResolvedValue({ ...initial, clearVersion: 1 });
+  else if (scenario === 'completed') api.load.mockResolvedValue({ ...initial, completed: true });
+  else api.load.mockResolvedValue({ ...initial, itemId: 22, anchor });
+  if (scenario === 'removed') locate.mockReturnValueOnce('invalid');
+  await render();
+  expect(api.load).toHaveBeenCalledWith(5, 101, undefined, true);
+  expect(restartComic).toHaveBeenCalledTimes(scenario === 'resume' ? 0 : 1);
+  advance(3000);
+  expect(api.report).not.toHaveBeenCalled();
+  act(() => { navigateComic(23); });
+  page = 3;
+  await render();
+  advance(300);
+  expect(api.report).toHaveBeenCalledWith(expect.objectContaining({ itemId: 23, navigated: true }));
+});
+
 it('gives a mark priority over resume without writing its position until navigation', async () => {
+  comic = true;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   ready = false;
   api.jump = mark;
@@ -269,6 +314,9 @@ it('gives a mark priority over resume without writing its position until navigat
   advance(5000);
   expect(api.report).not.toHaveBeenCalled();
   emit(stage, 'wheel');
+  advance(2500);
+  expect(api.report).not.toHaveBeenCalled();
+  act(() => { navigateComic(26); });
   page = 6;
   await render();
   advance(2000);

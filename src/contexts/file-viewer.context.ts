@@ -34,6 +34,8 @@ export interface FileViewerVideoPlaylist {
   id: string;
   title: string;
   items: FileViewerVideoPlaylistItem[];
+  /** Opening the whole series follows its position. Choosing an episode follows that file. */
+  openedFromCollection?: boolean;
   coverNodeId?: number;
   total?: number | null;
   nextOffset?: number | null;

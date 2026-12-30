@@ -56,7 +56,7 @@ export function useFileNavigation(
 
   const returnToArchive = React.useCallback((target: FileViewerReturnTarget, windowId: string) => {
     const options = resolveFileViewerReturnOptions(target, tabs);
-    routeOpen(resolveFileTabId(target.fileUrl, target.nodeId), windowId);
+    routeOpen(resolveFileTabId(target.fileUrl, target.nodeId), windowId, undefined, 'focus-existing');
     setFileUrl(target.fileUrl, target.fileName, target.fileType, target.nodeId, options);
   }, [routeOpen, setFileUrl, tabs]);
 

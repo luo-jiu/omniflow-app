@@ -3,6 +3,7 @@ import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { useFileMemorySaver } from '@/features/tab-memory-saver/preferences';
 import { isSystemMemoryLow } from '@/service/workspace-tab-windows';
 import { ViewerReclamation } from './viewer-reclamation';
+import { markReclaimedReader } from './reader-wake';
 import { viewerSessionRegistry } from './viewer-session-runtime';
 
 const subscribe = (listener: () => void) => viewerSessionRegistry.subscribeRetention(listener);
@@ -28,7 +29,10 @@ export function useRetainedViewers(
     // reactivations have a different owner and must not run the idle cleanup.
     const remaining = new Set(live);
     for (const tab of previous.current) {
-      if (!remaining.has(tab) && tabs.includes(tab)) onReclaimed(tab);
+      if (!remaining.has(tab) && tabs.includes(tab)) {
+        markReclaimedReader(tab);
+        onReclaimed(tab);
+      }
     }
     previous.current = live;
   }, [live, tabs, onReclaimed]);

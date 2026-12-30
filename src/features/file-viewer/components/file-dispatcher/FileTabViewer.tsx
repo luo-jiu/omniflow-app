@@ -5,6 +5,7 @@ import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { useI18n } from '@/shared/i18n/react';
 import { floatingVideoService } from '../../services/floating-video.service';
 import { needsViewerLinkRefresh } from '../../services/viewer-link-expiry';
+import { ReaderWakeContext, useReaderWake } from '../../session/reader-wake';
 import FileDispatcher from './index';
 
 interface Props extends Pick<FileViewerContextType, 'selectViewer' | 'updateFileTabResource'> {
@@ -16,6 +17,7 @@ interface Props extends Pick<FileViewerContextType, 'selectViewer' | 'updateFile
 // Check at mount only. A live editor or player must not reload just because its URL aged.
 export const FileTabViewer = memo(function FileTabViewer({ tab, active, accountScope, selectViewer, updateFileTabResource }: Props) {
   const { t } = useI18n();
+  const waking = useReaderWake(tab);
   const [staleLink] = useState(() => {
     if (!needsViewerLinkRefresh(tab)) return null;
     if (tab.fileType === 'video' && floatingVideoService.retainsPlaybackSource(tab.id, tab.libraryId, tab.fileUrl)) return null;
@@ -40,9 +42,11 @@ export const FileTabViewer = memo(function FileTabViewer({ tab, active, accountS
   if (renewing && (failed || !accountScope)) return <div role="alert">
     {t('viewer.dispatcher.refreshLinkFailed')} {accountScope && <ThemeButton onClick={() => setFailed(false)}>{t('common.retry')}</ThemeButton>}
   </div>;
-  return <FileDispatcher
-    {...tab} tabId={tab.id} active={active} accountScope={accountScope}
-    loading={tab.loading || renewing} reloadToken={tab.reloadToken ?? 0}
-    onSelectViewer={(viewerId, remember) => selectViewer(tab.id, viewerId, remember)}
-  />;
+  return <ReaderWakeContext.Provider value={waking}>
+    <FileDispatcher
+      {...tab} tabId={tab.id} active={active} accountScope={accountScope}
+      loading={tab.loading || renewing} reloadToken={tab.reloadToken ?? 0}
+      onSelectViewer={(viewerId, remember) => selectViewer(tab.id, viewerId, remember)}
+    />
+  </ReaderWakeContext.Provider>;
 });

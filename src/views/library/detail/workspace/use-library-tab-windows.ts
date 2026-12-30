@@ -16,8 +16,8 @@ export function useLibraryTabWindows(
   const closeContentsRef = React.useRef<(ids: string[]) => void>(() => {});
   const workspace = useWorkspaceTabWindows(workspaceTabIds, activeTabId, ids => closeContentsRef.current(ids), commitTabOrder);
   const { current: layoutRef, change: changeLayout } = workspace;
-  const routeOpen = React.useCallback((id: string, windowId = 'main', replaceId?: string | null) => {
-    changeLayout(layout => replaceId ? replaceWorkspaceContent(layout, windowId, replaceId, id) : openWorkspaceContent(layout, windowId, id));
+  const routeOpen = React.useCallback((id: string, windowId = 'main', replaceId?: string | null, mode?: 'focus-existing') => {
+    changeLayout(layout => replaceId ? replaceWorkspaceContent(layout, windowId, replaceId, id) : openWorkspaceContent(layout, windowId, id, mode));
     const target = locateWorkspaceTab(layoutRef.current, id)?.windowId ?? windowId;
     if (target !== windowId) controlWorkspaceTabWindow(target, 'focus');
     return target;
