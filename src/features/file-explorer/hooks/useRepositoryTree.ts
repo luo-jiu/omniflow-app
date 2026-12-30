@@ -37,7 +37,8 @@ import {
 } from './use-repository-tree/snapshot-store';
 import { isDisposingLibraryWorkspace } from '@/features/workspace-resource-release';
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
-import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
+import { FileViewerContext, type FileViewerOpenOptions } from '@/contexts/file-viewer.context';
+import { uniqueOpenComicChapter } from '@/features/archive-viewer/components/comic-archive-viewer/open-comic-tab';
 import { loadSameNameVideoSubtitleSources } from '@/features/file-viewer/services/video-subtitle-sources';
 import { resolveDirectoryPreview } from '../services/directory-preview';
 import { resolvePendingTreeExpandDecision } from '../utils/tree-expand-behavior';
@@ -1216,7 +1217,12 @@ export function useRepositoryTree(
     expandedKeysRef.current = keys;
   }, [cancelTreeLevelExpansion, selectedRepository]);
 
+  const comicOpenSequence = useRef(0);
+  const viewer = React.useContext(FileViewerContext);
+  const openTabs = useRef(viewer?.tabs);
+  openTabs.current = viewer?.tabs;
   const openTreeNode = useCallback(async (node: Node, isPreviewCurrent?: () => boolean, openInWindow = onFileOpen, source?: 'recent') => {
+    const comicRequest = ++comicOpenSequence.current;
     const owner = refreshOwnerRef.current;
     const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && (isPreviewCurrent?.() ?? true);
     const openFile: typeof onFileOpen = (...args) => {
@@ -1300,6 +1306,26 @@ export function useRepositoryTree(
             runtimeLogger.warn('视频目录中无可打开视频:', node.name);
             return;
           }
+          // Only nested comic archives represent collections. Keep the root browser
+          // accessible, and keep explicit chapter and file opens on their own nodes.
+          if (preview.fileType === 'comic_archive' && node.data?.parentBuiltInType === 'COMIC' && node.data.parentArchiveMode === 1) {
+            const current = () => comicOpenSequence.current === comicRequest && isCurrent();
+            const chapter = uniqueOpenComicChapter(openTabs.current, selectedLibraryId, node.id);
+            if (chapter?.nodeId) {
+              openFile(chapter.fileUrl, chapter.fileName ?? node.name, 'comic', chapter.nodeId, {
+                tabTypeLabel: chapter.tabTypeLabel ?? 'COMIC', returnTarget: chapter.returnTarget,
+              });
+              return;
+            }
+            const destination = await import('@/features/archive-viewer/components/comic-archive-viewer/comic-chapter')
+              .then(({ resolveComicChapter }) => resolveComicChapter(selectedLibraryId, node.id, node.name, current))
+              .catch(() => undefined);
+            if (!current()) return;
+            if (destination) {
+              openFile(...destination);
+              return;
+            }
+          }
           const { fileUrl, fileType, ...options } = preview;
           openFile(fileUrl, node.name, fileType, node.id, options);
         } catch (error) {
@@ -1369,6 +1395,7 @@ export function useRepositoryTree(
   const openNodePreviewById = useCallback(async (
     nodeId: number, isRequestCurrent: () => boolean, openInWindow?: typeof onFileOpen, source?: 'recent',
   ) => {
+    const comicRequest = ++comicOpenSequence.current;
     const owner = refreshOwnerRef.current;
     const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && isRequestCurrent();
     try {
@@ -1378,10 +1405,17 @@ export function useRepositoryTree(
         throw new Error('此目录没有内置预览，可在目录树中展开');
       }
       const tree = treesCacheRef.current[selectedRepository] || [];
-      const loadedParent = detail.type === 'file' ? findNodeById(tree, detail.parentId) : null;
-      const parent = loadedParent ?? (detail.type === 'file' && detail.parentId > 0
-        ? await fetchNodeDetailById(detail.parentId) : null);
-      if (!isCurrent() || (parent && parent.libraryId !== libraryId)) return;
+      const comicArchive = detail.type === 'dir' && detail.builtInType === 'COMIC' && detail.archiveMode === 1
+        && detail.parentId !== rootNodeIdRef.current;
+      const needsParent = detail.type === 'file' || comicArchive;
+      const loadedParent = needsParent ? findNodeById(tree, detail.parentId) : null;
+      const parent = loadedParent ?? (needsParent && detail.parentId > 0
+        ? await fetchNodeDetailById(detail.parentId).catch(error => {
+          if (!comicArchive) throw error;
+          return null;
+        }) : null);
+      if (!isCurrent() || (parent && parent.libraryId !== libraryId)
+        || (comicArchive && comicOpenSequence.current !== comicRequest)) return;
       await openTreeNode(mapToTreeNode(detail, parent ?? undefined), isCurrent, openInWindow, source);
     } catch (error) {
       if (isCurrent()) throw error;

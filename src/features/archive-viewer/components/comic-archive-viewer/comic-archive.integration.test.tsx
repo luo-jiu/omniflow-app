@@ -2,6 +2,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getTranslator, type AppLocale } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
+import type { FileViewerReturnTarget, FileViewerTab } from '@/contexts/file-viewer.context';
 import { createActivityMark, reportActivity, type ActivitySummary } from '@/features/personal-activity';
 import { comicCardDetails, mapComicArchiveCards } from './comic-archive-card-mapper';
 import { resumableChapter } from './comic-chapter';
@@ -11,6 +12,8 @@ const mock = vi.hoisted(() => ({
   user: 0,
   request: vi.fn(),
   open: vi.fn(),
+  tabs: [] as FileViewerTab[],
+  activate: vi.fn(),
   menu: vi.fn(),
   confirm: vi.fn(),
   metadata: vi.fn(),
@@ -21,7 +24,9 @@ vi.mock('@/utils/auth', () => ({ auth: { getUserInfo: () => ({ id: mock.user }),
 vi.mock('@/service/request/ipcRequest', () => ({ ipcRequest: mock.request }));
 vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: mock.confirm }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => mock.session }));
-vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), setFileUrl: mock.open }) }));
+vi.mock('@/hooks/useFileViewer', () => ({
+  useFileViewer: () => ({ closeTabByNodeId: vi.fn(), setFileUrl: mock.open, tabs: mock.tabs, activateTab: mock.activate }),
+}));
 vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: vi.fn() }));
 vi.mock('@/features/file-labels/services/file-label-results.api', () => ({
   queryLibraryNodeMetadata: mock.metadata, queryFolderArtworkCoverIds: async () => [],
@@ -58,6 +63,16 @@ vi.mock('@douyinfe/semi-ui', () => ({
 
 const rows = new Map<number, Partial<ActivitySummary>>();
 let viewer: TestRenderer.ReactTestRenderer;
+function openChapter(id: number, ancestors: number[], libraryId = 42): FileViewerTab {
+  const returnTarget = ancestors.reduceRight<FileViewerReturnTarget | null>((parent, nodeId) => ({
+    fileUrl: 'comic-archive://library/' + libraryId + '/node/' + nodeId, fileType: 'comic_archive',
+    fileName: '合集' + nodeId, nodeId, returnTarget: parent,
+  }), null);
+  return {
+    id: 'tab:' + id, nodeId: id, libraryId, fileType: 'comic', fileName: '章节' + id,
+    fileUrl: 'comic://library/' + libraryId + '/node/' + id, loading: false, contentRevision: null, returnTarget,
+  };
+}
 function tree(nodeId = 70, active = true, locale: AppLocale = 'zh-CN') {
   return <I18nProvider locale={locale}>
     <ComicArchiveViewer accountScope="fixture" contentRevision={null} folderNodeId={nodeId} libraryId={42}
@@ -78,6 +93,7 @@ const queries = () => mock.request.mock.calls.filter(([url]) => url === '/v1/act
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mock.tabs = [];
   mock.user++;
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
   vi.stubGlobal('window', Object.assign(new EventTarget(), {
@@ -85,6 +101,7 @@ beforeEach(() => {
     setTimeout: vi.fn(), clearTimeout: vi.fn(),
   }));
   rows.clear();
+  mock.metadata.mockResolvedValue({ id: 80, parentId: 72, type: 'dir', name: '雨夜 · 夜行', builtInType: 'COMIC' });
   rows.set(71, { itemId: 711, anchor: { kind: 'comic', page: 123, totalPages: 208 } });
   rows.set(72, { chapterId: 80, sourceWorkId: 80, sourceWorkName: '雨夜 · 夜行', itemId: 800,
     anchor: { kind: 'comic', index: 126, page: 17, totalPages: 38 } });
@@ -139,7 +156,13 @@ it('retains the original title, position, facts and folder labels across three l
   expect(queries()).toEqual([[71, 72, 73, 74, 75]]);
   expect(mock.metadata).not.toHaveBeenCalled();
   const target = {};
-  act(() => card(72).props.onKeyDown({ key: 'Enter', currentTarget: target, target, preventDefault() {} }));
+  await act(async () => card(72).props.onKeyDown({ key: 'Enter', currentTarget: target, target, preventDefault() {} }));
+  expect(mock.open).toHaveBeenCalledWith('comic://library/42/node/80', '雨夜 · 夜行', 'comic', 80,
+    expect.objectContaining({ returnTarget: expect.objectContaining({
+      nodeId: 72, fileName: '雨夜', returnTarget: expect.objectContaining({ nodeId: 70 }),
+    }) }));
+  await menu(72, 'browse-chapters');
+  expect(mock.metadata).toHaveBeenCalledOnce();
   expect(mock.open).toHaveBeenCalledWith('comic-archive://library/42/node/72', '雨夜', 'comic_archive', 72,
     expect.objectContaining({ returnTarget: expect.objectContaining({ nodeId: 70 }) }));
   await act(async () => viewer.update(tree(72, true, 'en-US')));
@@ -155,6 +178,67 @@ it('retains the original title, position, facts and folder labels across three l
   act(() => card(80).props.onDoubleClick());
   expect(mock.open).toHaveBeenLastCalledWith('comic://library/42/node/80', '雨夜 · 夜行', 'comic', 80,
     expect.objectContaining({ returnTarget: expect.objectContaining({ nodeId: 72 }) }));
+});
+
+it('activates the only open descendant, preserving explicit browsing, chapter selection and resume targets', async () => {
+  mock.tabs = [openChapter(81, [76, 72, 70]), openChapter(82, [74, 70]), openChapter(83, [72], 43)];
+  await act(async () => { viewer = TestRenderer.create(tree()); });
+  await act(async () => card(72).props.onDoubleClick());
+  expect(mock.activate).toHaveBeenCalledWith('tab:81');
+  expect(mock.open).not.toHaveBeenCalled();
+  expect(mock.metadata).not.toHaveBeenCalled();
+  expect(queries()).toHaveLength(1);
+  await menu(72, 'resume-chapter');
+  expect(mock.open.mock.lastCall?.slice(2, 4)).toEqual(['comic', 80]);
+  await menu(72, 'browse-chapters');
+  expect(mock.open.mock.lastCall?.slice(2, 4)).toEqual(['comic_archive', 72]);
+  await act(async () => viewer.update(tree(72)));
+  await act(async () => card(80).props.onDoubleClick());
+  expect(mock.open.mock.lastCall?.slice(2, 4)).toEqual(['comic', 80]);
+  expect(mock.activate).toHaveBeenCalledOnce();
+});
+
+it('resolves multiple open chapters by the verified position and otherwise shows the list', async () => {
+  mock.tabs = [openChapter(81, [76, 72, 70]), openChapter(80, [72, 70])];
+  await act(async () => { viewer = TestRenderer.create(tree()); });
+  const target = {};
+  await act(async () => card(72).props.onKeyDown({ key: 'Enter', currentTarget: target, target, preventDefault() {} }));
+  expect(queries().at(-1)).toEqual([72]);
+  expect(mock.metadata).toHaveBeenCalledWith(42, 80);
+  expect(mock.activate).toHaveBeenCalledWith('tab:80');
+  expect(mock.open).not.toHaveBeenCalled();
+  rows.set(72, { completed: true });
+  await act(async () => card(72).props.onDoubleClick());
+  expect(mock.activate).toHaveBeenCalledOnce();
+  expect(mock.open.mock.lastCall?.slice(2, 4)).toEqual(['comic_archive', 72]);
+});
+
+it.each(['completed', 'cleared', 'moved', 'offline', 'missing-item'])('falls back to browsing on a %s resume', async reason => {
+  await act(async () => { viewer = TestRenderer.create(tree()); });
+  if (reason === 'completed') rows.set(72, { completed: true });
+  if (reason === 'cleared') rows.set(72, { clearVersion: 2 });
+  if (reason === 'moved') mock.metadata.mockResolvedValueOnce({ id: 80, parentId: 1234, type: 'dir', builtInType: 'COMIC' });
+  if (reason === 'offline') mock.request.mockRejectedValueOnce(new Error('offline'));
+  if (reason === 'missing-item') rows.set(72, { ...rows.get(72), itemId: undefined });
+  await act(async () => card(72).props.onDoubleClick());
+  expect(mock.open).toHaveBeenCalledWith('comic-archive://library/42/node/72', '雨夜', 'comic_archive', 72, expect.anything());
+  expect(mock.error).not.toHaveBeenCalled();
+});
+
+it('automatically resumes a nested chapter unless the user opens another book during the check', async () => {
+  rows.set(72, { sourceWorkId: 80, sourceWorkName: '卷 / 夜行', chapterId: 80, itemId: 800, anchor: { kind: 'comic', page: 17 } });
+  const target = { id: 80, parentId: 76, name: '夜行', type: 'dir', builtInType: 'COMIC' };
+  mock.metadata.mockResolvedValueOnce(target);
+  await act(async () => { viewer = TestRenderer.create(tree()); });
+  await act(async () => card(72).props.onDoubleClick());
+  expect(mock.open).toHaveBeenCalledWith('comic://library/42/node/80', '夜行', 'comic', 80, expect.anything());
+  let finish!: (value: unknown) => void;
+  mock.metadata.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => card(72).props.onDoubleClick());
+  act(() => card(71).props.onDoubleClick());
+  await act(async () => finish(target));
+  expect(mock.open).toHaveBeenCalledTimes(2);
+  expect(mock.open).toHaveBeenLastCalledWith('comic://library/42/node/71', expect.any(String), 'comic', 71, expect.anything());
 });
 
 it.each(['zh-CN', 'en-US'] as const)('omits the book type element without editing the title or collection label in %s', async locale => {

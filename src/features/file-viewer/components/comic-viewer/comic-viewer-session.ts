@@ -24,6 +24,8 @@ export interface ComicPageItem {
 export interface ComicViewerSessionSnapshot {
   anchorPageId: number | null;
   anchorOffsetRatio: number;
+  anchorGapPx?: number;
+  scrollViewportWidth?: number;
   currentPageNumber: number;
   flipOffsetX: number;
   flipOffsetY: number;
@@ -108,6 +110,8 @@ export function parseComicViewerSessionSnapshot(value: unknown): ComicViewerSess
   return {
     anchorPageId,
     anchorOffsetRatio: clamp(anchorOffsetRatio, 0, 1),
+    anchorGapPx: clamp(readFiniteNumber(candidate.anchorGapPx) ?? 0, -100, 100),
+    scrollViewportWidth: clamp(readFiniteNumber(candidate.scrollViewportWidth) ?? 0, 0, 100_000),
     currentPageNumber: clamp(Math.floor(currentPageNumber), 0, MAX_PAGE_NUMBER),
     flipOffsetX: clamp(flipOffsetX, -MAX_FLIP_OFFSET, MAX_FLIP_OFFSET),
     flipOffsetY: clamp(flipOffsetY, -MAX_FLIP_OFFSET, MAX_FLIP_OFFSET),

@@ -39,6 +39,10 @@ const cards = [
 ];
 
 vi.mock('@/features/personal-activity/use-visible-activity', () => ({ useVisibleActivity: () => fixtures.activity }));
+vi.mock('@/features/personal-activity/services/activity-cache', async original => ({
+  ...await original<typeof import('@/features/personal-activity/services/activity-cache')>(),
+  loadActivitySummary: async (_: number, id: number) => fixtures.activity.get(id),
+}));
 vi.mock('@/features/file-labels/services/file-label-results.api', () => ({
   queryLibraryNodeMetadata: fixtures.metadata, queryFolderArtworkCoverIds: async () => [],
 }));
@@ -285,7 +289,7 @@ describe('localized archive card actions', () => {
 });
 
 it('resumes the actual chapter through a collection menu only while it is a readable child', async () => {
-  fixtures.activity.set(72, { chapterId: 80, anchor: { kind: 'comic', index: 4, page: 7 } });
+  fixtures.activity.set(72, { chapterId: 80, itemId: 87, anchor: { kind: 'comic', index: 4, page: 7 } });
   const chapter = { id: 80, name: '夜行', type: 'dir', builtInType: 'COMIC', parentId: 72 };
   fixtures.metadata.mockResolvedValueOnce(chapter).mockResolvedValueOnce({ ...chapter, parentId: 83 });
   await act(async () => { viewer = TestRenderer.create(tree(ComicArchiveViewer, 'zh-CN')); });

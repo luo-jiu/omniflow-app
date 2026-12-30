@@ -1,4 +1,5 @@
 import { activityMenuItems } from '@/features/personal-activity';
+import { activityScope } from '@/features/personal-activity/services/activity.api';
 import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
@@ -37,6 +38,7 @@ import type { FileViewerReturnTarget } from '@/contexts/file-viewer.context';
 import { buildFileViewerReturnTarget } from '@/contexts/file-viewer-return-target';
 import { comicCardDetails, mapComicArchiveCards } from './comic-archive-card-mapper';
 import { resolveComicChapter, resumableChapter } from './comic-chapter';
+import { uniqueOpenComicChapter } from './open-comic-tab';
 import type { ComicArchiveCard } from './comic-archive-types';
 import { useComicArchiveNavigation } from './useComicArchiveNavigation';
 import { useFileViewer } from '@/hooks/useFileViewer';
@@ -84,7 +86,9 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const { locale, t, translate } = useLiveI18n();
   const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
-  const { closeTabByNodeId } = useFileViewer();
+  const { activateTab, closeTabByNodeId, setFileUrl, tabs } = useFileViewer();
+  const openTabs = useRef(tabs);
+  openTabs.current = tabs;
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode, zoomScale, resetZoom } = useArchiveCardGrid({
     baseCardWidth: 224,
     gridGap: 12,
@@ -111,7 +115,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
       returnTarget: returnTarget ?? null,
     });
   }, [fileName, fileUrl, folderNodeId, libraryId, returnTarget]);
-  const handleOpenCard = useComicArchiveNavigation({
+  const openDirectly = useComicArchiveNavigation({
     libraryId,
     currentArchiveReturnTarget,
   });
@@ -226,27 +230,50 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     });
   }, [accountScope, closeTabByNodeId, confirmTrash, libraryId, t, translate]);
 
+  const handleOpenCard = useCallback(async (card: ComicArchiveCard, intent: 'open' | 'browse' | 'resume' = 'open') => {
+    const request = ++resumeRequest.current;
+    const scope = activityScope(libraryId);
+    const current = () => request === resumeRequest.current && activeRef.current
+      && loadedCardsScope.current === cardScopeKey && scope === activityScope(libraryId);
+    if (!libraryId || !current()) return;
+    if (intent === 'open' && card.cardKind === 'collection') {
+      const chapter = uniqueOpenComicChapter(openTabs.current, libraryId, card.id);
+      if (chapter) {
+        activateTab(chapter.id);
+        return;
+      }
+    }
+    const summary = summaries.get(card.id);
+    if (card.cardKind !== 'collection' || intent === 'browse' || (intent === 'open' && !scope)) {
+      openDirectly(card);
+      return;
+    }
+    const destination = await resolveComicChapter(libraryId, card.id, card.title, current, currentArchiveReturnTarget,
+      intent === 'resume' ? summary : undefined).catch(() => undefined);
+    if (!current()) return;
+    if (destination) {
+      const chapter = openTabs.current?.find(tab => tab.libraryId === libraryId && tab.fileType === 'comic'
+        && tab.nodeId === destination[3]);
+      if (chapter) activateTab(chapter.id);
+      else setFileUrl(...destination);
+    } else if (intent === 'resume') Toast.error(translate('activity-cards.chapterUnavailable'));
+    else openDirectly(card);
+  }, [activateTab, cardScopeKey, currentArchiveReturnTarget, libraryId, openDirectly, setFileUrl, summaries, translate]);
+
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: ComicArchiveCard) => {
     if (!libraryId) return;
     if (viewModeRef.current !== 'grid') setSelectedCardId(card.id);
     const summary = summaries.get(card.id);
-    const requestId = requestIdRef.current;
-    const current = () => activeRef.current && loadedCardsScope.current === cardScopeKey && requestId === requestIdRef.current;
+    resumeRequest.current++;
     openMenu(event, buildViewerNodeMenu(t, {
-      primary: card.cardKind === 'collection' && summary && resumableChapter(summary) ? [{
-        key: 'resume-chapter', actionIcon: 'open', label: t('activity-cards.resumeChapter'),
-        onClick: async () => {
-          if (!current()) return;
-          const pending = ++resumeRequest.current;
-          const chapter = await resolveComicChapter(libraryId, card.id, summary).catch(() => null);
-          if (!current() || resumeRequest.current !== pending) return;
-          if (!chapter) {
-            Toast.error(translate('activity-cards.chapterUnavailable'));
-            return;
-          }
-          handleOpenCard({ ...card, id: chapter.id, title: chapter.name, cardKind: 'media' });
-        },
-      }] : undefined,
+      primary: card.cardKind === 'collection' ? [
+        ...(resumableChapter(summary) ? [{
+          key: 'resume-chapter', actionIcon: 'open' as const, label: t('activity-cards.resumeChapter'),
+          onClick: () => handleOpenCard(card, 'resume'),
+        }] : []),
+        { key: 'browse-chapters', actionIcon: 'open', label: t('activity-cards.browseChapters'),
+          onClick: () => handleOpenCard(card, 'browse') },
+      ] : undefined,
       rename: () => openRenameDialog(card),
       properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
       locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
@@ -255,7 +282,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
       activity: activityMenuItems(libraryId, card.id, summary, t, card.cardKind === 'collection' ? 'comicCollection' : undefined),
       delete: () => handleDeleteCard(card),
     }));
-  }, [cardScopeKey, handleOpenCard, translate, download, fileLabelMenuItems, summaries, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
+  }, [handleOpenCard, download, fileLabelMenuItems, summaries, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -769,14 +796,14 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                         cardRefs.current.delete(card.id);
                       }
                     }}
-                    onClick={canSelectCards ? () => setSelectedCardId(card.id) : undefined}
-                    onDoubleClick={() => handleOpenCard(card)}
+                    onClick={canSelectCards ? () => { resumeRequest.current++; setSelectedCardId(card.id); } : undefined}
+                    onDoubleClick={() => { void handleOpenCard(card); }}
                     onKeyDown={(event) => {
                       if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
                       event.preventDefault();
                       if (event.repeat) return;
                       if (canSelectCards) setSelectedCardId(card.id);
-                      handleOpenCard(card);
+                      void handleOpenCard(card);
                     }}
                     onPointerEnter={() => prefetchFileLabels(card.id)}
                     onFocus={() => prefetchFileLabels(card.id)}

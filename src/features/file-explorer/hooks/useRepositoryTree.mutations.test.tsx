@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   root: vi.fn(), children: vi.fn(), detail: vi.fn(), link: vi.fn(), subtitles: vi.fn(), account: 'user:7',
   write: vi.fn(), softDelete: vi.fn(), hardDelete: vi.fn(),
+  resumeComic: vi.fn(),
 }));
+vi.mock('@/features/archive-viewer/components/comic-archive-viewer/comic-chapter', () => ({ resolveComicChapter: mocks.resumeComic }));
 vi.mock('../services/file.api', () => ({
   getChildrenByNodeId: mocks.children, fetchNodeDetailById: mocks.detail, getFileLink: mocks.link, getLibraryRootNodeId: mocks.root,
   updateNodeFileContent: mocks.write, deleteNodeAndChildren: mocks.softDelete, hardDeleteNodeAndChildren: mocks.hardDelete,
@@ -23,6 +25,7 @@ import { mapChildrenToTreeNodes } from './use-repository-tree/tree-utils';
 import { notifyLibraryNodesMutated } from '../services/node-mutation-events';
 import { API_CONFIG } from '@/config/api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { FileViewerContext, type FileViewerContextType, type FileViewerReturnTarget, type FileViewerTab } from '@/contexts/file-viewer.context';
 import type { NodeRespDTO } from './use-repository-tree/types';
 
 let renderer: TestRenderer.ReactTestRenderer;
@@ -265,6 +268,97 @@ describe('opening an existing file is read-only', () => {
     expectReadOnly(2, 1);
     expect(open).toHaveBeenCalledWith('fresh-link', 'notes.txt', 'text', file.id, { tabTypeLabel: null });
   });
+});
+
+it.each([undefined, 'recent'] as const)('only redirects a nested comic collection, preserving explicit book and image opens (%s)', async source => {
+  const archive = { ...node(301, 100, 'dir'), builtInType: 'COMIC', archiveMode: 1 };
+  const collection = { ...node(302, 301, 'dir'), builtInType: 'COMIC', archiveMode: 1 };
+  const other = { ...node(305, 302, 'dir'), builtInType: 'COMIC', archiveMode: 0 };
+  const image = { ...node(306, 305, 'file'), ext: 'png' };
+  const records = [archive, collection, other, image];
+  mocks.children.mockResolvedValue([]);
+  mocks.detail.mockImplementation(async id => records.find(n => n.id === id));
+  mocks.link.mockResolvedValue('image-link');
+  const target = ['comic://library/3/node/303', 'Last chapter', 'comic', 303, { returnTarget: { nodeId: 302 } }];
+  mocks.resumeComic.mockResolvedValueOnce(target);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const open = vi.fn();
+  const preview = (id: number) => tree.openNodePreviewById(id, () => true, open, source);
+  await preview(301);
+  expect(open.mock.lastCall?.slice(2, 4)).toEqual(['comic_archive', 301]);
+  await preview(302);
+  expect(open.mock.lastCall).toEqual(target);
+  await preview(305);
+  expect(open.mock.lastCall?.slice(2, 4)).toEqual(['comic', 305]);
+  await preview(306);
+  expect(open.mock.lastCall?.slice(2, 4)).toEqual(['image', 306]);
+  expect(mocks.resumeComic).toHaveBeenCalledOnce();
+  expect(mocks.resumeComic).toHaveBeenCalledWith(3, 302, collection.name, expect.any(Function));
+  await preview(302);
+  expect(open.mock.lastCall?.slice(2, 4)).toEqual(['comic_archive', 302]);
+});
+
+it('routes an already open descendant through the requested window after validating the collection', async () => {
+  const open = vi.fn();
+  const openPreview = vi.fn();
+  function ComicProbe() { tree = useRepositoryTree(3, open); return null; }
+  const archive = { ...node(801, 100, 'dir'), builtInType: 'COMIC', archiveMode: 1 };
+  const collection = { ...node(802, 801, 'dir'), builtInType: 'COMIC', archiveMode: 1 };
+  const other = { ...node(804, 802, 'dir'), builtInType: 'COMIC', archiveMode: 0 };
+  const [parent] = mapChildrenToTreeNodes([archive]);
+  const [entry] = mapChildrenToTreeNodes([collection], parent);
+  const returnTarget = [805, 802, 801].reduceRight<FileViewerReturnTarget | null>((ancestor, id) => ({
+    fileUrl: 'comic-archive://library/3/node/' + id, fileName: 'Collection', fileType: 'comic_archive',
+    nodeId: id, returnTarget: ancestor,
+  }), null);
+  const chapter: FileViewerTab = {
+    id: 'node:803', libraryId: 3, nodeId: 803, fileName: 'Chapter', fileType: 'comic', returnTarget,
+    fileUrl: 'comic://library/3/node/803', loading: false, contentRevision: null,
+  };
+  const value = { tabs: [chapter] } as FileViewerContextType;
+  mocks.children.mockResolvedValue([]);
+  mocks.detail.mockImplementation(async id => [archive, collection, other].find(n => n.id === id));
+  await act(async () => {
+    renderer = TestRenderer.create(<FileViewerContext.Provider value={value}><ComicProbe /></FileViewerContext.Provider>);
+  });
+  const event = { preventDefault() {}, stopPropagation() {} } as unknown as React.MouseEvent;
+  await tree.handleDoubleClick(event, entry);
+  expect(open).toHaveBeenCalledWith(chapter.fileUrl, chapter.fileName, 'comic', 803, { tabTypeLabel: 'COMIC', returnTarget });
+  const preview = (id: number) => tree.openNodePreviewById(id, () => true, openPreview, 'recent');
+  mocks.detail.mockResolvedValueOnce({ ...collection, libraryId: 4 });
+  await preview(802);
+  mocks.detail.mockResolvedValueOnce(collection).mockResolvedValueOnce({ ...archive, libraryId: 4 });
+  await preview(802);
+  expect(openPreview).not.toHaveBeenCalled();
+  await preview(802);
+  expect(openPreview.mock.lastCall).toEqual(open.mock.lastCall);
+  await preview(801);
+  expect(openPreview.mock.lastCall?.slice(2, 4)).toEqual(['comic_archive', 801]);
+  await preview(804);
+  expect(openPreview.mock.lastCall?.slice(2, 4)).toEqual(['comic', 804]);
+  expect(open).toHaveBeenCalledOnce();
+  expect(mocks.resumeComic).not.toHaveBeenCalled();
+});
+
+it('ignores a late comic collection response after manually opening a different book from the tree', async () => {
+  const open = vi.fn();
+  function ComicProbe() { tree = useRepositoryTree(3, open); return null; }
+  const event = { preventDefault() {}, stopPropagation() {} } as unknown as React.MouseEvent;
+  const collection = { ...node(802, 801, 'dir'), builtInType: 'COMIC', archiveMode: 1 };
+  const book = { ...node(804, 802, 'dir'), builtInType: 'COMIC', archiveMode: 0 };
+  const [parent] = mapChildrenToTreeNodes([{ ...node(801, 100, 'dir'), builtInType: 'COMIC', archiveMode: 1 }]);
+  const [entry] = mapChildrenToTreeNodes([collection], parent);
+  let finish!: (value: unknown) => void;
+  mocks.children.mockResolvedValue([]);
+  mocks.resumeComic.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => { renderer = TestRenderer.create(<ComicProbe />); });
+  const pending = tree.handleDoubleClick(event, entry);
+  await vi.waitFor(() => expect(mocks.resumeComic).toHaveBeenCalledOnce());
+  await tree.handleDoubleClick(event, mapChildrenToTreeNodes([book])[0]);
+  finish(['comic://library/3/node/803', 'Last chapter', 'comic', 803, {}]);
+  await pending;
+  expect(open).toHaveBeenCalledOnce();
+  expect(open.mock.lastCall?.slice(2, 4)).toEqual(['comic', 804]);
 });
 
 it('opens the primary video of a VIDEO folder with its companion subtitles and keeps the folder tab identity', async () => {

@@ -7,6 +7,8 @@ import {
 const validSnapshot = {
   anchorPageId: 33,
   anchorOffsetRatio: 0.35,
+  anchorGapPx: 0,
+  scrollViewportWidth: 0,
   currentPageNumber: 12,
   flipOffsetX: 40,
   flipOffsetY: -20,
@@ -25,6 +27,9 @@ const validSnapshot = {
 describe('Comic viewer session snapshot', () => {
   it('parses page anchors, reading modes and zoom preferences', () => {
     expect(parseComicViewerSessionSnapshot(validSnapshot)).toEqual(validSnapshot);
+    expect(parseComicViewerSessionSnapshot({ ...validSnapshot, anchorGapPx: undefined })?.anchorGapPx).toBe(0);
+    expect(parseComicViewerSessionSnapshot({ ...validSnapshot, anchorGapPx: -44 })?.anchorGapPx).toBe(-44);
+    expect(parseComicViewerSessionSnapshot({ ...validSnapshot, anchorGapPx: 8.5 })?.anchorGapPx).toBe(8.5);
   });
 
   it('rejects invalid modes, identities and non-finite values', () => {

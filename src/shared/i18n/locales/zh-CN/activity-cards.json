@@ -1,6 +1,7 @@
 {
   "activity-cards.heading": "读到「{title}」",
   "activity-cards.resumeChapter": "继续阅读上次章节",
+  "activity-cards.browseChapters": "浏览章节",
   "activity-cards.chapterUnavailable": "无法打开上次章节，请在合集中重新选择。",
   "activity-cards.readTo": "读到{position}",
   "activity-cards.seenTo": "看到{position}",

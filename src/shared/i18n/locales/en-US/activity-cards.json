@@ -1,6 +1,7 @@
 {
   "activity-cards.heading": "Read to “{title}”",
   "activity-cards.resumeChapter": "Continue reading the last chapter",
+  "activity-cards.browseChapters": "Browse chapters",
   "activity-cards.chapterUnavailable": "Could not open the last chapter. Choose a chapter in the collection.",
   "activity-cards.readTo": "Read to {position}",
   "activity-cards.seenTo": "Last seen · {position}",

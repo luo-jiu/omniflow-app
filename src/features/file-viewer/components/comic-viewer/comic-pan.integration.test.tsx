@@ -9,12 +9,20 @@ import { batchGetFileLinks, getChildrenByNodeId } from '@/features/file-explorer
 import * as activity from '@/features/personal-activity';
 import ComicViewer from './index';
 import ComicReaderDock from './ComicReaderDock';
+import type { ComicViewerSessionSnapshot } from './comic-viewer-session';
 
+const localReader = vi.hoisted(() => ({ capture: (): ComicViewerSessionSnapshot | null => null }));
 const session = vi.hoisted(() => ({ capture: vi.fn(), markInteracted: vi.fn(), notifyRetentionChanged: vi.fn(), waitForInitialRestore: vi.fn(async () => 'none') }));
 const locateNodeInDirectoryTree = vi.hoisted(() => vi.fn());
 const download = vi.hoisted(() => vi.fn());
 vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({ useLibraryDownload: () => download }));
-vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => session, acknowledgeLatestPendingValue: vi.fn() }));
+vi.mock('@/features/file-viewer/session', () => ({
+  useViewerSession: ({ adapter }: { adapter: typeof localReader }) => {
+    localReader.capture = adapter.capture;
+    return session;
+  },
+  acknowledgeLatestPendingValue: vi.fn(),
+}));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   getChildrenByNodeId: vi.fn(async () => [1, 2, 3].map(id => ({ id, name: `${id}.png`, ext: 'png', type: 'file' }))),
@@ -146,6 +154,68 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
+it('captures the physical position under overlapping tabs, including the initial inset and page gaps', async () => {
+  act(() => renderer.unmount());
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const viewport = Object.assign(new EventTarget(), {
+    clientWidth: 800, clientHeight: 600, scrollHeight: 3100, scrollTop: 0,
+    getBoundingClientRect: () => ({ left: 0, right: 800, top: 40, bottom: 640 }),
+  });
+  await act(async () => {
+    renderer = TestRenderer.create(reader(), {
+      createNodeMock: node => {
+        if (node.props.className === 'pages-scroll') return viewport;
+        if (node.props.className !== 'page-shell') return null;
+        const offsetTop = 7 + (node.props['data-comic-page-node-id'] - 1) * 1010;
+        return {
+          offsetTop, offsetHeight: 1000, querySelector: () => null,
+          getBoundingClientRect: () => {
+            const top = 40 + 37 + offsetTop - viewport.scrollTop;
+            return { top, bottom: top + 1000 };
+          },
+        };
+      },
+    });
+  });
+  expect(localReader.capture()).toMatchObject({ anchorPageId: 1, anchorOffsetRatio: 0, anchorGapPx: -44 });
+  viewport.scrollTop = 1047.5;
+  expect(localReader.capture()).toMatchObject({ anchorPageId: 1, anchorOffsetRatio: 1, anchorGapPx: 3.5 });
+  viewport.scrollTop = 1547.5;
+  expect(localReader.capture()).toMatchObject({ anchorPageId: 2, anchorOffsetRatio: 0.4935, anchorGapPx: 0 });
+});
+
+it('retains page widths while the workspace hides a comic, then accepts a real resize', async () => {
+  act(() => renderer.unmount());
+  let resize!: (width: number) => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+      resize = width => callback([{ contentRect: { width } }]);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  const viewport = Object.assign(new EventTarget(), {
+    clientWidth: 800, clientHeight: 600, scrollHeight: 3000, scrollTop: 1100,
+    getBoundingClientRect: () => ({ left: 0, right: 800, top: 0, bottom: 600 }),
+  });
+  await act(async () => {
+    renderer = TestRenderer.create(reader(), {
+      createNodeMock: node => node.props.className === 'pages-scroll' ? viewport : null,
+    });
+  });
+  const pageWidth = () => renderer.root.findAllByProps({ className: 'page-shell' })[0].props.style.width;
+  const original = pageWidth();
+  act(() => renderer.update(reader(false)));
+  viewport.clientWidth = 0;
+  act(() => resize(0));
+  expect(pageWidth()).toBe(original);
+  act(() => renderer.update(reader()));
+  expect(pageWidth()).toBe(original);
+  viewport.clientWidth = 650;
+  act(() => resize(viewport.clientWidth));
+  expect(pageWidth()).not.toBe(original);
+});
+
 it.each(['rail', 'scrolling', 'wheel', 'bottom', 'spread', 'unloaded', 'fits'])('records only the painted comic destination (%s)', async motion => {
   act(() => renderer.unmount());
   vi.useFakeTimers();
@@ -213,8 +283,9 @@ it.each(['rail', 'scrolling', 'wheel', 'bottom', 'spread', 'unloaded', 'fits'])(
     act(() => { vi.advanceTimersByTime(passive ? (motion === 'fits' ? 1900 : 190) : 299); });
     expect(report).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(passive ? 110 : 1); });
+    const offsetRatio = motion === 'unloaded' ? 0.4975 : motion === 'scrolling' ? 0.3 : short ? 0 : 0.2;
     expect(report).toHaveBeenCalledWith(expect.objectContaining({
-      workId: 12, itemId: expected, anchor: { kind: 'comic', page: expected, totalPages: ids.length },
+      workId: 12, itemId: expected, anchor: { kind: 'comic', page: expected, totalPages: ids.length, offsetRatio },
       ...(passive ? { dwellMs: 2000 } : { dwellMs: 300, navigated: true }),
     }));
     act(() => { vi.advanceTimersByTime(2000); });
@@ -225,6 +296,80 @@ it.each(['rail', 'scrolling', 'wheel', 'bottom', 'spread', 'unloaded', 'fits'])(
     vi.useRealTimers();
   }
 });
+
+it.each(['reordered', 'first-page', 'legacy', 'delayed-image', 'manual-scroll', 'expired', 'completed'])(
+  'reopens a comic at the verified page without rewriting progress (%s)', async scenario => {
+    act(() => renderer.unmount());
+    vi.useFakeTimers();
+    const summary: activity.ActivitySummary = { workId: 12, version: 'v', clearVersion: 0 };
+    if (scenario === 'completed') summary.completed = true;
+    else {
+      summary.itemId = scenario === 'first-page' ? 1 : scenario === 'expired' ? 99 : 2;
+      summary.anchor = { kind: 'comic', page: 3, totalPages: 3, offsetRatio: scenario === 'legacy' ? undefined : 0.375 };
+    }
+    const load = vi.spyOn(activity, 'loadActivitySummary').mockResolvedValue(summary);
+    const prepare = vi.spyOn(activity, 'prepareReadingActivity').mockResolvedValue('ready');
+    const report = vi.spyOn(activity, 'reportActivity').mockResolvedValue(undefined);
+    try {
+      vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+      Object.assign(window, { setTimeout, clearTimeout, requestAnimationFrame: (cb: () => void) => setTimeout(cb, 16) });
+      const bounds = { left: 0, right: 800, top: 50, bottom: 650 };
+      const viewport = Object.assign(new EventTarget(), {
+        ownerDocument: Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true, defaultView: window }),
+        isConnected: true, clientWidth: 800, clientHeight: 600, scrollHeight: 3600, scrollTop: 0,
+        getBoundingClientRect: () => bounds,
+      });
+      let painted = scenario !== 'delayed-image';
+      await act(async () => {
+        renderer = TestRenderer.create(reader(), {
+          createNodeMock: node => {
+            if (node.props.className === 'pages-scroll') return viewport;
+            if (node.props.className !== 'page-shell') return null;
+            const id = node.props['data-comic-page-node-id'];
+            const offsetTop = (id - 1) * 1200;
+            return {
+              offsetTop, offsetHeight: 1200,
+              querySelector: () => ({
+                complete: painted, naturalWidth: painted ? 800 : 0, isConnected: true,
+                getBoundingClientRect: () => ({ ...bounds, top: 50 + offsetTop - viewport.scrollTop,
+                  bottom: 1250 + offsetTop - viewport.scrollTop }),
+              }),
+            };
+          },
+        });
+      });
+      expect(load).toHaveBeenCalledWith(42, 12, undefined, true);
+      if (!painted) {
+        for (let i = 0; i < 8; i++) await act(async () => { vi.advanceTimersByTime(80); });
+        viewport.scrollTop = 0;
+        painted = true;
+        act(() => renderer.root.findAllByType('img').find(node => node.props.alt === '2.png')!.props.onLoad());
+      }
+      if (scenario === 'manual-scroll') {
+        act(() => {
+          viewport.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -100 }));
+          viewport.scrollTop = 360;
+          viewport.dispatchEvent(new Event('scroll'));
+          renderer.root.findByProps({ className: 'pages-scroll' }).props.onScroll();
+        });
+        await act(async () => { vi.advanceTimersByTime(16); });
+      }
+      for (let i = 0; i < 6; i++) await act(async () => { vi.advanceTimersByTime(80); });
+      const expected = scenario === 'manual-scroll' ? 360 : scenario === 'completed' || scenario === 'expired'
+        ? 0 : scenario === 'first-page' ? 450 : scenario === 'legacy' ? 1200 : 1650;
+      expect(viewport.scrollTop).toBe(expected);
+      expect(renderer.root.findByType(ComicReaderDock).props.page).toBe(expected < 1200 ? 1 : 2);
+      act(() => { vi.advanceTimersByTime(3000); });
+      if (scenario === 'manual-scroll') expect(report).toHaveBeenCalledWith(expect.objectContaining({ itemId: 1 }));
+      else expect(report).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+      report.mockRestore();
+      prepare.mockRestore();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('does not pan or turn a page after an ordinary drag, but still turns on a simple click', () => {
   drag();
